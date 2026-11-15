@@ -16,118 +16,146 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .app { display: grid; grid-template-columns: 1fr 380px; height: 100vh; }
 
-/* —— 舞台 —— */
+/* —— 舞台：深色桌面 + 柔光 —— */
 .stage {
-  display: flex; flex-direction: column; align-items: safe center; justify-content: safe center; gap: 18px;
-  background: radial-gradient(ellipse at 50% 40%, #232836 0%, #0e1014 70%);
-  overflow: auto; padding: 40px 20px;
+  display: flex; flex-direction: column; align-items: safe center; justify-content: safe center; gap: 26px;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 42%, rgba(255,214,170,.10), transparent 70%),
+    radial-gradient(ellipse at 50% 120%, #2a2622 0%, #15161a 60%),
+    #121316;
+  overflow: auto; padding: 50px 24px;
 }
 .stage-hint { color: #8b93a3; font-size: 12px; min-height: 18px; }
-.device-wrap { position: relative; padding-top: 34px; }
+.device-wrap { position: relative; padding-top: 30px; }
 
+/* —— 机身：深灰铝合金，上表面 + 前沿斜面 —— */
 .device {
   position: relative;
-  padding: 26px 30px 18px;
-  border-radius: 22px;
-  background: linear-gradient(160deg, #3a3f4b 0%, #262a33 40%, #1d2028 100%);
+  width: 760px;
+  border-radius: 34px;
+  background: linear-gradient(180deg, #4a4e56 0%, #3b3f46 6%, #33363c 60%, #2c2f34 100%);
   box-shadow:
-    0 1px 0 rgba(255,255,255,.18) inset,
-    0 -2px 0 rgba(0,0,0,.4) inset,
-    0 30px 60px rgba(0,0,0,.55),
-    0 8px 18px rgba(0,0,0,.4);
-  border: 1px solid #14161b;
+    inset 0 1.5px 0 rgba(255,255,255,.22),
+    inset 0 -1px 0 rgba(0,0,0,.4),
+    0 40px 70px -20px rgba(0,0,0,.75),
+    0 14px 26px rgba(0,0,0,.45);
+  padding: 26px 30px 0;
 }
-.device-brand { position: absolute; left: 30px; top: 7px; font-size: 10px; letter-spacing: 2px; color: #8b93a3; }
-.device-brand b { margin-left: 6px; color: #c7cdd8; }
-.device-leds { position: absolute; right: 30px; top: 9px; display: flex; gap: 8px; }
-.status-led { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.device::before { /* 金属拉丝质感 */
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px);
+}
+.device-top { position: relative; display: flex; gap: 26px; align-items: flex-start; }
+
+/* 键位凹槽 */
+.keygrid {
+  display: grid; grid-template-columns: repeat(3, 112px); gap: 10px;
+  padding: 12px; border-radius: 20px;
+  background: linear-gradient(180deg, #1a1c20, #24262b);
+  box-shadow: inset 0 3px 8px rgba(0,0,0,.75), inset 0 -1px 0 rgba(255,255,255,.06);
+}
+
+/* 键帽：深灰、圆角、略带弧面 */
+.keycap {
+  position: relative; width: 112px; height: 104px; border: 0; padding: 0 0 8px; border-radius: 14px;
+  background: linear-gradient(180deg, #121316, #0c0d0f);
+  box-shadow: 0 6px 0 #08090a, 0 9px 14px rgba(0,0,0,.55);
+  transition: transform .05s, box-shadow .05s;
+}
+.keycap-top {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  width: 100%; height: 100%; border-radius: 12px;
+  background: radial-gradient(ellipse 120% 90% at 50% 20%, #3a3c42 0%, #2a2c31 55%, #232428 100%);
+  color: #eef0f4;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 -3px 6px rgba(0,0,0,.35);
+}
+.keycap-legend { font-size: 14px; font-weight: 500; letter-spacing: .5px; }
+.keycap svg { opacity: .95; }
+.keycap:hover .keycap-top { background: radial-gradient(ellipse 120% 90% at 50% 20%, #42454c 0%, #2e3036 55%, #25262b 100%); }
+.keycap.down { transform: translateY(5px); box-shadow: 0 1px 0 #08090a, 0 3px 6px rgba(0,0,0,.5); }
+
+/* Record：米白键帽 + 红点 */
+.keycap.record { background: linear-gradient(180deg, #8f877b, #6f685e); box-shadow: 0 6px 0 #4a453e, 0 9px 14px rgba(0,0,0,.55); }
+.keycap.record .keycap-top {
+  background: radial-gradient(ellipse 120% 90% at 50% 20%, #f1ece3 0%, #ddd6ca 60%, #cfc7b9 100%);
+  color: #2a2722; box-shadow: inset 0 1px 0 #fff, inset 0 -3px 6px rgba(0,0,0,.12);
+}
+.keycap.record:hover .keycap-top { background: radial-gradient(ellipse 120% 90% at 50% 20%, #f6f2ea 0%, #e3ddd2 60%, #d4cdc0 100%); }
+.keycap.record.down { box-shadow: 0 1px 0 #4a453e, 0 3px 6px rgba(0,0,0,.5); }
+.keycap.record .keycap-legend { font-weight: 600; font-size: 15px; }
+.rec-dot { width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff6b6b, #e5262b 60%, #b51519); box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.keycap.record.rec-on .rec-dot { animation: recpulse 1s infinite; box-shadow: 0 0 10px 3px rgba(255,60,60,.8); }
+@keyframes recpulse { 50% { opacity: .45; } }
+
+/* 右侧：屏幕、旋钮、拨杆 */
+.col-right { display: flex; flex-direction: column; align-items: center; gap: 20px; width: 260px; }
+.lcd-bezel {
+  position: relative; padding: 9px; border-radius: 12px;
+  background: linear-gradient(180deg, #0a0b0d, #050607);
+  box-shadow: 0 0 0 1.5px #1b1d21, inset 0 0 0 1px rgba(255,255,255,.05), 0 2px 0 rgba(255,255,255,.08);
+}
+.lcd { display: block; border-radius: 3px; }
+.lcd-glare { position: absolute; inset: 9px; border-radius: 3px; pointer-events: none; background: linear-gradient(155deg, rgba(255,255,255,.07) 0%, transparent 35%); }
+
+.knob-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.knob-ring { position: absolute; top: -6px; left: 50%; width: 104px; height: 104px; margin-left: -52px; border-radius: 50%; pointer-events: none; transition: box-shadow .2s; }
+.knob {
+  position: relative; width: 92px; height: 92px; border-radius: 50%; cursor: grab; touch-action: none;
+  background: #0c0d0f; box-shadow: 0 10px 16px rgba(0,0,0,.6);
+}
+.knob:active { cursor: grabbing; }
+.knob-face {
+  position: absolute; inset: 3px; border-radius: 50%;
+  /* 侧面滚花 + 顶面同心圆拉丝 */
+  background:
+    radial-gradient(circle at 50% 50%, transparent 66%, rgba(0,0,0,.35) 67%, transparent 69%),
+    repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,.05) 0 1px, transparent 1px 3px),
+    conic-gradient(from 210deg, #6d7279, #c9ced6, #7a7f87, #e3e7ec, #6d7279, #b6bbc3, #6d7279);
+  box-shadow: inset 0 0 0 4px #2b2e33, inset 0 0 0 5px rgba(255,255,255,.12);
+}
+.knob.down .knob-face { transform-origin: center; filter: brightness(.9); }
+.knob-mark { position: absolute; left: 50%; top: 9px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: #1b1d21; box-shadow: 0 0 0 1px rgba(255,255,255,.3); }
+.knob-buttons { display: flex; gap: 6px; margin-top: 2px; }
+.knob-buttons button { width: 28px; height: 20px; border-radius: 6px; border: 1px solid #45484f; background: #2a2c31; color: #c9ced6; font-size: 12px; line-height: 1; }
+
+.toggle { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.toggle-slot {
+  position: relative; width: 104px; height: 34px; border-radius: 9px;
+  background: linear-gradient(180deg, #121316, #1d1f23);
+  box-shadow: inset 0 3px 6px rgba(0,0,0,.85), 0 1px 0 rgba(255,255,255,.08);
+}
+.toggle-stop { position: absolute; top: 0; width: 34px; height: 34px; background: transparent; border: 0; }
+.toggle-stop:nth-child(1) { left: 1px; } .toggle-stop:nth-child(2) { left: 35px; } .toggle-stop:nth-child(3) { left: 69px; }
+.toggle-lever {
+  position: absolute; top: -12px; width: 24px; height: 46px; border-radius: 8px; pointer-events: none;
+  background: linear-gradient(90deg, #7d828a, #e7eaee 45%, #a3a8b0 70%, #6d7279);
+  box-shadow: 0 6px 8px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.6);
+  transition: left .14s cubic-bezier(.3,1.5,.6,1);
+}
+.toggle-labels { display: flex; gap: 0; width: 104px; justify-content: space-between; padding: 0 6px; }
+.toggle-labels button { border: 0; background: none; padding: 0; color: #a2a8b3; font-size: 13px; font-weight: 600; letter-spacing: .5px; }
+.toggle-labels button.on { color: #f1f3f6; text-shadow: 0 0 8px rgba(255,255,255,.35); }
+
+/* 前沿斜面 + 灯条 */
+.device-front {
+  position: relative; margin: 22px -30px 0; height: 58px; border-radius: 0 0 34px 34px;
+  background: linear-gradient(180deg, #2a2d32 0%, #22252a 40%, #1a1c20 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  display: flex; align-items: center; justify-content: center;
+}
+.lightbar-slot { width: 76%; height: 13px; border-radius: 7px; background: #0b0c0e; box-shadow: inset 0 1px 3px rgba(0,0,0,.9); padding: 2px; }
+.lightbar { width: 100%; height: 100%; border-radius: 4px; transition: box-shadow .1s; }
+.device-leds { position: absolute; right: 34px; top: 50%; margin-top: -3px; display: flex; gap: 8px; }
+.status-led { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
 .status-led.blink { animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .15; } }
 
-.device-body { display: flex; gap: 26px; align-items: center; }
-
-/* 屏幕 */
-.lcd-bezel {
-  padding: 10px 12px; border-radius: 10px; background: #07080b;
-  box-shadow: 0 0 0 2px #15171d, 0 2px 0 rgba(255,255,255,.06), inset 0 0 12px rgba(0,0,0,.9);
-}
-.lcd { display: block; image-rendering: pixelated; border-radius: 2px; }
-
-/* 九键 */
-.keygrid { display: grid; grid-template-columns: repeat(3, 76px); gap: 10px; }
-.keycap {
-  position: relative; width: 76px; height: 76px; border: 0; padding: 5px 5px 9px; border-radius: 12px;
-  background: linear-gradient(#15171c, #0c0d10);
-  box-shadow: 0 5px 0 #08090b, 0 7px 10px rgba(0,0,0,.5);
-  transition: transform .04s, box-shadow .04s;
-}
-.keycap-top {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-  width: 100%; height: 100%; border-radius: 9px;
-  background: linear-gradient(170deg, #f1f2f5 0%, #d3d6dd 100%);
-  color: #1d2129; box-shadow: inset 0 -2px 3px rgba(0,0,0,.18), inset 0 1px 0 #fff;
-}
-.keycap-id { font-weight: 700; font-size: 13px; }
-.keycap-label { font-size: 10px; color: #5b6170; max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.keycap.down { transform: translateY(4px); box-shadow: 0 1px 0 #08090b, 0 2px 4px rgba(0,0,0,.5); }
-.keycap.down .keycap-top { background: linear-gradient(170deg, #dfe2e8, #c3c7cf); }
-
-.col-right { display: flex; flex-direction: column; align-items: center; gap: 22px; }
-.keycap.record { width: 96px; height: 70px; }
-.keycap.record .keycap-top { background: linear-gradient(170deg, #ff6b6b, #d63a3a); color: #fff; box-shadow: inset 0 -2px 3px rgba(0,0,0,.25), inset 0 1px 0 #ff9b9b; }
-.keycap.record.down .keycap-top { background: linear-gradient(170deg, #e45555, #b92c2c); }
-.keycap.record .keycap-id { font-size: 11px; letter-spacing: 1px; }
-.rec-ring { position: absolute; inset: -5px; border-radius: 15px; pointer-events: none; }
-.keycap.record.rec-on .rec-ring { box-shadow: 0 0 0 2px #ef4444, 0 0 18px #ef4444; animation: blink 1s infinite; }
-
-/* 旋钮 */
-.knob-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.knob {
-  position: relative; width: 92px; height: 92px; border-radius: 50%; cursor: grab; touch-action: none;
-  background: conic-gradient(from 0deg, #9aa1ad, #5d636d, #b4bac4, #60666f, #9aa1ad);
-  box-shadow: 0 6px 14px rgba(0,0,0,.6), inset 0 0 0 3px rgba(0,0,0,.25);
-}
-.knob:active { cursor: grabbing; }
-.knurl { position: absolute; left: 50%; top: 0; width: 2px; height: 50%; margin-left: -1px; transform-origin: 50% 100%; }
-.knurl::before { content: ""; position: absolute; top: 1px; left: 0; width: 2px; height: 8px; background: rgba(0,0,0,.35); }
-.knob-mark { position: absolute; left: 50%; top: 7px; width: 4px; height: 14px; margin-left: -2px; border-radius: 2px; background: #f8fafc; box-shadow: 0 0 4px #fff; }
-.knob-cap {
-  position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px 0 0 -25px; border-radius: 50%; border: 0;
-  background: radial-gradient(circle at 35% 30%, #d9dde4, #8b919b 70%);
-  box-shadow: 0 2px 4px rgba(0,0,0,.5), inset 0 1px 0 #fff;
-}
-.knob-cap.down { transform: scale(.94); box-shadow: inset 0 2px 5px rgba(0,0,0,.5); }
-.knob-buttons { display: flex; gap: 6px; }
-.knob-buttons button { width: 30px; height: 22px; border-radius: 6px; border: 1px solid #3b4150; background: #1b1e25; font-size: 13px; }
-
-/* 拨杆 */
-.toggle { display: flex; gap: 10px; align-items: center; }
-.toggle-slot { position: relative; width: 26px; height: 108px; border-radius: 13px; background: #0b0c0f; box-shadow: inset 0 2px 6px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.08); }
-.toggle-stop { position: absolute; left: 0; width: 26px; height: 36px; background: transparent; border: 0; }
-.toggle-stop:nth-child(1) { top: 0; } .toggle-stop:nth-child(2) { top: 36px; } .toggle-stop:nth-child(3) { top: 72px; }
-.toggle-lever {
-  position: absolute; left: 3px; width: 20px; height: 28px; border-radius: 7px; pointer-events: none;
-  background: linear-gradient(90deg, #8e949e, #e1e4ea 50%, #8e949e); box-shadow: 0 3px 6px rgba(0,0,0,.7);
-  transition: top .12s cubic-bezier(.3,1.6,.6,1);
-}
-.toggle-labels { display: flex; flex-direction: column; gap: 14px; }
-.toggle-label { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 2px 0; color: #7b8494; font-size: 11px; text-align: left; white-space: nowrap; }
-.toggle-label i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.toggle-label.on { color: #e8edf5; font-weight: 600; }
-
-/* 灯条 */
-.lightbar {
-  display: flex; gap: 6px; justify-content: space-between; margin-top: 20px; padding: 6px 10px; border-radius: 8px;
-  background: #0b0c10; box-shadow: inset 0 1px 4px rgba(0,0,0,.9);
-}
-.led { flex: 1; height: 7px; border-radius: 4px; transition: background .05s; }
-
-/* USB 口与线 */
-.usb-port { position: absolute; top: 0; left: 50%; width: 60px; height: 44px; margin-left: -30px; border: 0; background: none; padding: 0; z-index: 1; }
-.usb-socket { position: absolute; bottom: 4px; left: 17px; width: 26px; height: 8px; border-radius: 4px; background: #050608; box-shadow: 0 0 0 2px #3a3f4b; }
+/* 背面 USB-C 口与线（机身顶边正中） */
+.usb-port { position: absolute; top: -40px; left: 50%; width: 60px; height: 44px; margin-left: -30px; border: 0; background: none; padding: 0; z-index: 1; }
+.usb-socket { position: absolute; bottom: 2px; left: 18px; width: 24px; height: 7px; border-radius: 4px; background: #050608; box-shadow: 0 0 0 2px #3d4148; }
 .usb-plug, .usb-cable { position: absolute; left: 50%; transition: transform .25s, opacity .25s; }
-.usb-plug { bottom: 6px; width: 22px; height: 22px; margin-left: -11px; border-radius: 4px; background: linear-gradient(90deg, #2a2d34, #4b505b, #2a2d34); transform: translateY(-26px); opacity: 0; }
-.usb-cable { bottom: 26px; width: 8px; height: 40px; margin-left: -4px; border-radius: 4px; background: #2a2d34; transform: translateY(-26px); opacity: 0; }
+.usb-plug { bottom: 4px; width: 20px; height: 18px; margin-left: -10px; border-radius: 4px; background: linear-gradient(90deg, #1d1f23, #3e424a, #1d1f23); transform: translateY(-24px); opacity: 0; }
+.usb-cable { bottom: 21px; width: 7px; height: 40px; margin-left: -3.5px; border-radius: 4px; background: #1d1f23; transform: translateY(-24px); opacity: 0; }
 .usb-port.plugged .usb-plug, .usb-port.plugged .usb-cable { transform: none; opacity: 1; }
 .usb-port:hover .usb-socket { box-shadow: 0 0 0 2px #60a5fa; }
 

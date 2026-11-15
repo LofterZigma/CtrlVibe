@@ -2,17 +2,21 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { InputEvent, LightCmd } from "@shared/protocol";
 import { LIGHT_EFFECT_LABEL, LIGHT_STATE_LABEL } from "@shared/protocol";
+import { hexToRgb } from "@shared/lights";
 import { KeyCap, Knob, Lcd, LightBar, RecordKey, StatusLed, ToggleSwitch, UsbPort } from "./device";
 import { api, useSim, useTick, type Snapshot } from "./sim";
 
 const KEY_SHORTCUTS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/** 键帽排布（参照产品图）：第三行中间是 Record。K9 在实体键盘上没有单独的键帽，可在右侧面板或按 9 触发 */
+const GRID: (number | "rec")[] = [0, 1, 2, 3, 4, 5, 6, "rec", 7];
 
 export function App() {
   const { snap, frame, light, log, clearLog, setPaused } = useSim();
   const tick = useTick();
   const [noFocus, setNoFocus] = useState(true);
   const [onTop, setOnTop] = useState(false);
-  const [scale, setScale] = useState(1.25);
+  const [scale, setScale] = useState(1);
   const [extDown, setExtDown] = useState<Record<string, boolean>>({});
   const [nudge, setNudge] = useState({ id: 0, n: 0 });
   const [lastSend, setLastSend] = useState<{ ok: boolean; at: number } | null>(null);
@@ -96,63 +100,57 @@ export function App() {
   const profileMode = snap.profile?.modes.find((m) => m.name === snap.profile?.activeMode) ?? snap.profile?.modes[0];
   const recording = frame?.bottom.rec === "recording";
   const bleLed = !snap.ble.enabled ? null : "#60a5fa";
+  const [lr, lg, lb] = hexToRgb(effectiveLight.color);
+  const ringColor = `rgba(${lr},${lg},${lb},${0.25 + 0.6 * (effectiveLight.brightness / 100)})`;
   const chargeLed = snap.usb.enabled ? (snap.battery.level >= 100 ? "#4ade80" : "#fb923c") : snap.battery.level <= 15 ? "#ef4444" : null;
 
   return (
     <div className="app">
       <main className="stage">
-        <div className="device-wrap">
-          <UsbPort plugged={snap.usb.enabled} onToggle={() => api.setLink("usb", !snap.usb.enabled)} />
+        <div className="device-wrap" style={{ zoom: scale }}>
           <div className="device">
-            <div className="device-brand">
-              <span>CtrlVibe</span>
-              <b>K9</b>
-            </div>
-            <div className="device-leds">
-              <StatusLed color={chargeLed} blink={!snap.usb.enabled && snap.battery.level <= 15} title="电源 / 充电指示灯" />
-              <StatusLed color={bleLed} blink={snap.ble.enabled && !snap.ble.connected} title="蓝牙指示灯：闪烁为等待连接，常亮为已连接" />
-            </div>
-            <div className="device-body">
-              <section className="col-left">
-                <Lcd frame={snap.active ? frame : null} tick={tick} scale={scale} />
-              </section>
-              <section className="col-keys">
-                <div className="keygrid">
-                  {Array.from({ length: 9 }, (_, i) => (
-                    <KeyCap
-                      key={i}
-                      index={i}
-                      label={profileMode?.keyLabels[i]}
-                      external={!!extDown[`k${i}`]}
-                      onDown={() => send({ t: "key", id: i, down: true })}
-                      onUp={() => send({ t: "key", id: i, down: false })}
+            <UsbPort plugged={snap.usb.enabled} onToggle={() => api.setLink("usb", !snap.usb.enabled)} />
+            <div className="device-top">
+              <div className="keygrid">
+                {GRID.map((slot) =>
+                  slot === "rec" ? (
+                    <RecordKey
+                      key="rec"
+                      recording={recording}
+                      external={!!extDown.rec}
+                      onDown={() => send({ t: "record", down: true })}
+                      onUp={() => send({ t: "record", down: false })}
                     />
-                  ))}
-                </div>
-              </section>
-              <section className="col-right">
+                  ) : (
+                    <KeyCap
+                      key={slot}
+                      index={slot}
+                      synced={profileMode?.keyLabels[slot]}
+                      external={!!extDown[`k${slot}`]}
+                      onDown={() => send({ t: "key", id: slot, down: true })}
+                      onUp={() => send({ t: "key", id: slot, down: false })}
+                    />
+                  ),
+                )}
+              </div>
+              <div className="col-right">
+                <Lcd frame={snap.active ? frame : null} tick={tick} width={236} />
                 <Knob
                   nudge={nudge}
+                  ring={ringColor}
                   onTurn={(delta) => send({ t: "knob", delta })}
                   onPress={(down) => send({ t: "knobPress", down })}
                 />
-                <RecordKey
-                  recording={recording}
-                  external={!!extDown.rec}
-                  onDown={() => send({ t: "record", down: true })}
-                  onUp={() => send({ t: "record", down: false })}
-                />
-              </section>
-              <section className="col-switch">
-                <ToggleSwitch
-                  pos={snap.switchPos}
-                  names={profileMode?.switchNames ?? []}
-                  colors={profileMode?.switchColors ?? []}
-                  onChange={(pos) => send({ t: "switch", pos })}
-                />
-              </section>
+                <ToggleSwitch pos={snap.switchPos} names={profileMode?.switchNames ?? []} onChange={(pos) => send({ t: "switch", pos })} />
+              </div>
             </div>
-            <LightBar cmd={effectiveLight} tick={tick} />
+            <div className="device-front">
+              <LightBar cmd={effectiveLight} tick={tick} />
+              <div className="device-leds">
+                <StatusLed color={chargeLed} blink={!snap.usb.enabled && snap.battery.level <= 15} title="电源 / 充电指示灯" />
+                <StatusLed color={bleLed} blink={snap.ble.enabled && !snap.ble.connected} title="蓝牙指示灯：闪烁为等待连接，常亮为已连接" />
+              </div>
+            </div>
           </div>
         </div>
         <div className="stage-hint">
@@ -327,13 +325,19 @@ function Panel(props: {
           窗口置顶
         </label>
         <div className="row small">
-          屏幕放大
-          {[1, 1.25, 1.5, 2].map((s) => (
+          机身大小
+          {[0.8, 1, 1.2].map((s) => (
             <button key={s} className={props.scale === s ? "on" : ""} onClick={() => props.setScale(s)}>
               {s}×
             </button>
           ))}
         </div>
+      </section>
+
+      <section>
+        <h3>没有键帽的按键</h3>
+        <p className="small muted">产品图上 Record 占了一个键位，第 9 个可编程键（K9）没有键帽，用这个按钮或数字键 9 触发。</p>
+        <HoldButton label="K9" onDown={() => api.input({ t: "key", id: 8, down: true })} onUp={() => api.input({ t: "key", id: 8, down: false })} />
       </section>
 
       <section className="grow">
@@ -370,5 +374,27 @@ function Panel(props: {
         </div>
       </section>
     </aside>
+  );
+}
+
+function HoldButton({ label, onDown, onUp }: { label: string; onDown: () => void; onUp: () => void }) {
+  const held = useRef(false);
+  const up = () => {
+    if (!held.current) return;
+    held.current = false;
+    onUp();
+  };
+  return (
+    <button
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        held.current = true;
+        onDown();
+      }}
+      onPointerUp={up}
+      onPointerCancel={up}
+    >
+      {label}
+    </button>
   );
 }

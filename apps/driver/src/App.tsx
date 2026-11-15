@@ -139,13 +139,13 @@ const Svg = ({ children }: { children: ReactNode }) => (
 );
 
 const NAV: { kind: Selection["kind"]; part: string; label: string; icon: ReactNode }[] = [
+  { kind: "screen", part: "screen", label: tr("屏幕", "Screen"), icon: <Svg><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M7 9h6M7 13h4" /></Svg> },
   { kind: "key", part: "key", label: tr("按键", "Keys"), icon: <Svg><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></Svg> },
+  { kind: "voice", part: "voice", label: tr("录音", "Record"), icon: <Svg><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" /></Svg> },
   { kind: "knob", part: "knob", label: tr("旋钮", "Knob"), icon: <Svg><circle cx="12" cy="12" r="8" /><path d="M12 4v5" /><path d="M5.5 18.5l-1.5 1.5M18.5 18.5l1.5 1.5" /></Svg> },
   { kind: "switch", part: "switch", label: tr("拨杆", "Switch"), icon: <Svg><rect x="3" y="9" width="18" height="6" rx="3" /><rect x="10" y="6" width="4" height="12" rx="1.5" /></Svg> },
   { kind: "lights", part: "lights", label: tr("灯条", "Lights"), icon: <Svg><rect x="3" y="15" width="18" height="3" rx="1.5" /><path d="M6 11l-1-2M12 10V7M18 11l1-2" /></Svg> },
-  { kind: "screen", part: "screen", label: tr("屏幕", "Screen"), icon: <Svg><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M7 9h6M7 13h4" /></Svg> },
   { kind: "mode", part: "mode", label: tr("模式", "Modes"), icon: <Svg><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /></Svg> },
-  { kind: "voice", part: "voice", label: tr("录音", "Record"), icon: <Svg><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" /></Svg> },
 ];
 
 /** 中间：3D 键盘 + 左侧按钮 + 框选连线 */

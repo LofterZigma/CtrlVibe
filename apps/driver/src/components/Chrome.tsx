@@ -179,7 +179,7 @@ const STATUS_TEXT: Record<PermStatus, string> = {
 export function Inspector({ openModal }: { openModal: (m: ModalName) => void }) {
   const { perms, voice, settings, saveSettings, toast, platform } = useApp();
   return (
-    <aside className="inspector">
+    <div className="inspector">
       <section>
         <h3>{tr("权限", "Permissions")}</h3>
         {platform === "windows" && <p className="hint">{tr("Windows 一般无需授权；麦克风在系统隐私设置里关掉时会显示未授权。", "Windows usually needs no permissions; the microphone shows as not allowed if it is turned off in privacy settings.")}</p>}
@@ -279,7 +279,7 @@ export function Inspector({ openModal }: { openModal: (m: ModalName) => void }) 
       </section>
 
       <Resident />
-    </aside>
+    </div>
   );
 }
 

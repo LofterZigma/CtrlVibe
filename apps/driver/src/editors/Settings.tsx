@@ -6,7 +6,7 @@ const LANGS: { id: Lang; label: string }[] = [
   { id: "en", label: "English" },
 ];
 
-export function SettingsPage() {
+export function SettingsPage({ children }: { children?: React.ReactNode }) {
   const { settings, saveSettings } = useApp();
   if (!settings) return null;
   const ui = settings.ui;
@@ -58,6 +58,7 @@ export function SettingsPage() {
           ))}
         </div>
       </div>
+      {children}
     </div>
   );
 }

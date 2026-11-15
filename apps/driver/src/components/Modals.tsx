@@ -212,7 +212,8 @@ const NATIVE_PRESETS = [
   { name: tr("OpenAI 音频", "OpenAI audio"), provider: "openaiAudio" as const, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-audio-preview" },
 ];
 
-export function VoiceModal({ onClose }: { onClose: () => void }) {
+/** 录音页里的识别设置表单：来源沿用当前设置，改完点保存一次写入 */
+export function VoiceForm({ onDone }: { onDone: () => void }) {
   const { settings, saveSettings, voice, refreshVoice, permOk, permWhy } = useApp();
   const [s, setS] = useState<Settings | null>(settings);
   if (!s) return null;
@@ -224,16 +225,7 @@ export function VoiceModal({ onClose }: { onClose: () => void }) {
     if (typeof p === "string") setV({ offline: { ...v.offline, [field]: p } });
   };
   return (
-    <Modal title={tr("语音来源设置", "Voice source settings")} onClose={onClose} wide>
-      <div className="seg">
-        <button className={v.source === "internal" ? "on" : ""} onClick={() => setV({ source: "internal" })}>
-          {tr("内部语音转化", "Built-in speech")}
-        </button>
-        <button className={v.source === "ime" ? "on" : ""} onClick={() => setV({ source: "ime" })}>
-          {tr("免费输入法", "Free input method")}
-        </button>
-      </div>
-
+    <div className="voice-form">
       {v.source === "ime" ? (
         <div className="group">
           <p className="hint">
@@ -372,18 +364,18 @@ export function VoiceModal({ onClose }: { onClose: () => void }) {
       )}
       <div className="row gap-top">
         <span className="spacer" />
-        <button onClick={onClose}>{tr("取消", "Cancel")}</button>
+        <button onClick={onDone}>{tr("取消", "Cancel")}</button>
         <button
           className="primary"
           onClick={async () => {
             await saveSettings(s);
-            onClose();
+            onDone();
           }}
         >
           {tr("保存", "Save")}
         </button>
       </div>
-    </Modal>
+    </div>
   );
 }
 

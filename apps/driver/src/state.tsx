@@ -24,10 +24,11 @@ export type Selection =
   | { kind: "lights" }
   | { kind: "screen" }
   | { kind: "mode" }
+  | { kind: "voice" }
   | { kind: "settings" };
 
 export const SELECTION_LABEL = (s: Selection) =>
-  s.kind === "key" ? tr(`按键 K${s.index + 1}`, `Key K${s.index + 1}`) : { knob: tr("旋钮", "Knob"), switch: tr("拨杆", "Switch"), lights: tr("灯条", "Light bar"), screen: tr("屏幕", "Screen"), mode: tr("模式", "Modes"), settings: tr("设置", "Settings") }[s.kind];
+  s.kind === "key" ? tr(`按键 K${s.index + 1}`, `Key K${s.index + 1}`) : { knob: tr("旋钮", "Knob"), switch: tr("拨杆", "Switch"), lights: tr("灯条", "Light bar"), screen: tr("屏幕", "Screen"), mode: tr("模式", "Modes"), voice: tr("录音", "Recording"), settings: tr("设置", "Settings") }[s.kind];
 
 export interface ToastItem {
   id: number;

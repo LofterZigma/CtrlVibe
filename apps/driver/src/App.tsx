@@ -2,11 +2,12 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errText, type Imported } from "./api";
 import { Inspector, ModeBar, StatusBar, Toasts, TopBar, type ModalName } from "./components/Chrome";
-import { AccountModal, DeviceInfoModal, HelpModal, ImportModal, QuitModal, VoiceModal } from "./components/Modals";
+import { AccountModal, DeviceInfoModal, HelpModal, ImportModal, QuitModal } from "./components/Modals";
 import { Onboarding } from "./components/Onboarding";
 import { useKeyboard3D } from "./components/Keyboard3D";
 import { KeysPage, KnobEditor, LightsEditor, ModeEditor, ScreenEditor, SwitchEditor } from "./editors/Editors";
 import { SettingsPage } from "./editors/Settings";
+import { VoicePage } from "./editors/Voice";
 import { tr } from "./i18n";
 import { AppProvider, useApp, type Selection } from "./state";
 
@@ -109,9 +110,10 @@ function Shell() {
             {selection.kind === "lights" && <LightsEditor />}
             {selection.kind === "screen" && <ScreenEditor />}
             {selection.kind === "mode" && <ModeEditor />}
+            {selection.kind === "voice" && <VoicePage openModal={setModal} />}
             {selection.kind === "settings" && (
               <SettingsPage>
-                <Inspector openModal={setModal} />
+                <Inspector />
               </SettingsPage>
             )}
           </div>
@@ -122,7 +124,6 @@ function Shell() {
       {modal === "device" && <DeviceInfoModal onClose={() => setModal(null)} />}
       {modal === "account" && <AccountModal onClose={() => setModal(null)} />}
       {modal === "help" && <HelpModal onClose={() => setModal(null)} />}
-      {modal === "voice" && <VoiceModal onClose={() => setModal(null)} />}
       {imported && <ImportModal path={imported.path} preview={imported.preview} onClose={() => setImported(null)} />}
       {quitAsked && <QuitModal onClose={() => setQuitAsked(false)} />}
       {guide && <Onboarding onDone={() => setGuide(false)} />}
@@ -144,6 +145,7 @@ const NAV: { kind: Selection["kind"]; part: string; label: string; icon: ReactNo
   { kind: "lights", part: "lights", label: tr("灯条", "Lights"), icon: <Svg><rect x="3" y="15" width="18" height="3" rx="1.5" /><path d="M6 11l-1-2M12 10V7M18 11l1-2" /></Svg> },
   { kind: "screen", part: "screen", label: tr("屏幕", "Screen"), icon: <Svg><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M7 9h6M7 13h4" /></Svg> },
   { kind: "mode", part: "mode", label: tr("模式", "Modes"), icon: <Svg><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /></Svg> },
+  { kind: "voice", part: "voice", label: tr("录音", "Record"), icon: <Svg><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" /></Svg> },
 ];
 
 /** 中间：3D 键盘 + 左侧按钮 + 框选连线 */

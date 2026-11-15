@@ -5,7 +5,7 @@ import { tr } from "../i18n";
 import { SELECTION_LABEL, useApp } from "../state";
 import logo from "../logo.svg";
 
-export type ModalName = "device" | "account" | "help" | "voice" | null;
+export type ModalName = "device" | "account" | "help" | null;
 
 function BatteryIcon({ level, charging }: { level: number; charging: boolean }) {
   const color = level <= 15 && !charging ? "#ef4444" : level <= 30 ? "#f59e0b" : "#22c55e";
@@ -46,6 +46,7 @@ export function TopBar({ openModal, onQuit }: { openModal: (m: ModalName) => voi
         <img src={logo} alt="" className="logo" draggable={false} />
         <b data-tauri-drag-region>CtrlVibe</b>
       </div>
+      <div className="status-strip" data-tauri-drag-region>
       <div data-tauri-drag-region className={`pill ${link ? "ok" : "off"}`} title={view?.device ? `${view.device.model} · ${view.device.deviceId}` : ""}>
         <i className="led" />
         {link === "usb" ? tr("USB 已连接", "USB connected") : link === "ble" ? tr("蓝牙已连接", "Bluetooth connected") : tr("未连接", "Not connected")}
@@ -67,6 +68,7 @@ export function TopBar({ openModal, onQuit }: { openModal: (m: ModalName) => voi
       </div>
       <div data-tauri-drag-region className={`pill ${view?.control === "editing" ? "accent" : ""}`} title={tr("平时由后台进程持有键盘；编辑配置时界面临时接管", "The background process holds the keyboard; the window takes over while editing")}>
         {view?.control === "editing" ? tr("界面接管中 · 按键不执行", "Window in control · keys paused") : tr("后台控制 · 按键正常执行", "Background control · keys active")}
+      </div>
       </div>
       <span className="spacer" data-tauri-drag-region />
       <div className="menu-wrap" ref={ref}>
@@ -163,7 +165,7 @@ export function ModeBar() {
         </button>
       )}
       <span className="spacer" />
-      <span className="muted small">{tr("切换后按键内容与语音键走向随之改变；键盘上转动旋钮也能切换", "Switching changes key actions and voice output; you can also turn the knob")}</span>
+      <span className="modebar-hint">{tr("切换模式会改变按键内容与语音走向 · 转动旋钮也能切换", "Switching changes key actions and voice output · the knob switches too")}</span>
     </nav>
   );
 }
@@ -176,8 +178,8 @@ const STATUS_TEXT: Record<PermStatus, string> = {
   unknown: tr("未知", "Unknown"),
 };
 
-export function Inspector({ openModal }: { openModal: (m: ModalName) => void }) {
-  const { perms, voice, settings, saveSettings, toast, platform } = useApp();
+export function Inspector() {
+  const { perms, toast, platform } = useApp();
   return (
     <div className="inspector">
       <section>
@@ -201,81 +203,6 @@ export function Inspector({ openModal }: { openModal: (m: ModalName) => void }) 
             </li>
           ))}
         </ul>
-      </section>
-
-      <section>
-        <h3>
-          {tr("语音来源", "Voice source")}
-          <span className="spacer" />
-          <button className="mini" onClick={() => openModal("voice")}>
-            {tr("设置", "Settings")}
-          </button>
-        </h3>
-        {settings && (
-          <div className="seg small">
-            <button
-              className={settings.voice.source === "internal" ? "on" : ""}
-              onClick={() => saveSettings({ ...settings, voice: { ...settings.voice, source: "internal" } })}
-            >
-              {tr("内部语音转化", "Built-in speech")}
-            </button>
-            <button
-              className={settings.voice.source === "ime" ? "on" : ""}
-              onClick={() => saveSettings({ ...settings, voice: { ...settings.voice, source: "ime" } })}
-            >
-              {tr("免费输入法", "Free input method")}
-            </button>
-          </div>
-        )}
-        {voice && (
-          <div className={`status-card ${voice.ready ? "ok" : "bad"}`}>
-            <p>
-              <i className="led" />
-              {voice.ready ? tr("可用", "Ready") : tr("暂不可用", "Not ready")}
-            </p>
-            <p className="small">{voice.summary}</p>
-            {voice.problems.map((p) => (
-              <p key={p} className="small bad">
-                · {p}
-              </p>
-            ))}
-          </div>
-        )}
-        {settings && (
-          <p className="hint">
-            {tr("Record 键：按一下开始、再按一下结束；或按住说话、松手结束（按住超过", "Record key: press to start and again to stop, or hold to talk and release (holding longer than ")} {settings.voice.holdMs}{tr("ms 算按住）。", " ms counts as hold).")}
-          </p>
-        )}
-      </section>
-
-      <section>
-        <h3>{tr("云整理", "Cloud polish")}</h3>
-        {settings && (
-          <>
-            <label className="switch-row">
-              <input
-                type="checkbox"
-                checked={settings.polish.enabled}
-                onChange={(e) => saveSettings({ ...settings, polish: { ...settings.polish, enabled: e.target.checked } })}
-              />
-              <span>{tr("删语气词、改口只留最后一次、并列内容成条、补标点分段", "Remove fillers, keep only the last correction, turn lists into items, add punctuation and paragraphs")}</span>
-            </label>
-            <div className={`status-card ${voice?.keys.polish ? "ok" : "bad"}`}>
-              <p>
-                <i className="led" />
-                {voice?.keys.polish ? tr(`已登录 · ${settings.polish.vendor}`, `Signed in · ${settings.polish.vendor}`) : tr("未登录", "Not signed in")}
-              </p>
-              <p className="small">
-                {voice?.keys.polish
-                  ? `${settings.polish.model}${settings.polish.verifiedAt ? tr(` · 验证于 ${settings.polish.verifiedAt}`, ` · verified ${settings.polish.verifiedAt}`) : ""}`
-                  : tr("未登录或整理失败时，写入原始转写文字", "When not signed in or polishing fails, the raw transcript is typed")}
-              </p>
-              <button className="mini" onClick={() => openModal("account")}>
-                {voice?.keys.polish ? tr("管理账号", "Manage account") : tr("登录", "Sign in")}
-              </button>
-            </div>
-          </>
-        )}
       </section>
 
       <Resident />

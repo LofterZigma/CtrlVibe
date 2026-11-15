@@ -48,6 +48,8 @@ function targetOf(sel: Selection): { part: PartKey; key?: number } | null {
       return { part: "screen" };
     case "mode":
       return { part: "mode" };
+    case "voice":
+      return { part: "record" };
     default:
       return null;
   }
@@ -240,7 +242,7 @@ export function useKeyboard3D(
     const rc3 = add(new THREE.CylinderGeometry(RC_R - 0.22, RC_R - 0.22, 0.1, 48), recMat, 0, RC_H - 0.05, 0, rec);
     add(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 32), M.slider, 0, RC_H + 0.02, 0, rec);
     parts.record.push(rcBase, rec);
-    for (const m of [rc1, rc2, rc3]) pickables.push({ mesh: m, sel: { kind: "settings" } });
+    for (const m of [rc1, rc2, rc3]) pickables.push({ mesh: m, sel: { kind: "voice" } });
 
     // 三档拨杆
     const SL_X = 4.2, SL_Z = 3.7, SL_W = 3.2;
@@ -429,7 +431,7 @@ export function useKeyboard3D(
       const pathEl = svg.querySelector<SVGPathElement>(".hl-line")!;
       const dotEl = svg.querySelector<SVGCircleElement>(".hl-dot")!;
       const endEl = svg.querySelector<SVGCircleElement>(".hl-end")!;
-      const btn = t ? document.querySelector<HTMLElement>(`.rail [data-part="${t.part === "keys" ? "key" : t.part}"]`) : null;
+      const btn = t ? document.querySelector<HTMLElement>(`.rail [data-part="${t.part === "keys" ? "key" : t.part === "record" ? "voice" : t.part}"]`) : null;
       if (!t || !btn) {
         svg.style.opacity = "0";
         return;

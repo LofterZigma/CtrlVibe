@@ -5,7 +5,7 @@
 //! 中文输入法处于组词状态时逐字打字会被打乱。
 
 use crate::config::{Action, MacroStep, Mod};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 use std::sync::mpsc;
 use std::thread;
@@ -70,7 +70,7 @@ impl Input {
     pub async fn paste(&self, text: String, enter: bool) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         self.send(Job::Paste { text, enter, done: Some(tx) });
-        tokio::task::spawn_blocking(move || rx.recv().unwrap_or_else(|_| Err(anyhow!("输入线程已退出"))))
+        tokio::task::spawn_blocking(move || rx.recv().unwrap_or_else(|_| Err(tanyhow!("输入线程已退出", "Input thread has exited"))))
             .await
             .map_err(|e| anyhow!(e))?
     }
@@ -78,7 +78,7 @@ impl Input {
     pub async fn copy_selection(&self) -> Result<String> {
         let (tx, rx) = mpsc::channel();
         self.send(Job::CopySelection { done: tx });
-        tokio::task::spawn_blocking(move || rx.recv().unwrap_or_else(|_| Err(anyhow!("输入线程已退出"))))
+        tokio::task::spawn_blocking(move || rx.recv().unwrap_or_else(|_| Err(tanyhow!("输入线程已退出", "Input thread has exited"))))
             .await
             .map_err(|e| anyhow!(e))?
     }
@@ -92,7 +92,7 @@ fn worker(rx: mpsc::Receiver<Job>) {
                 Ok(e) => enigo = Some(e),
                 Err(e) => {
                     log::error!("无法模拟键盘输入：{e}");
-                    fail(job, anyhow!("无法模拟键盘输入：{e}"));
+                    fail(job, tanyhow!("无法模拟键盘输入：{e}", "Cannot simulate keyboard input: {e}"));
                     continue;
                 }
             }
@@ -187,7 +187,7 @@ pub fn parse_key(name: &str) -> Result<Key> {
             let mut chars = n.chars();
             match (chars.next(), chars.next()) {
                 (Some(c), None) => Key::Unicode(c),
-                _ => bail!("认不出按键「{name}」"),
+                _ => tbail!("认不出按键「{name}」", "Unknown key \"{name}\""),
             }
         }
     };
@@ -216,7 +216,7 @@ fn f_key(n: u8) -> Result<Key> {
         18 => Key::F18,
         19 => Key::F19,
         20 => Key::F20,
-        _ => bail!("只支持 F1–F20"),
+        _ => tbail!("只支持 F1–F20", "Only F1–F20 are supported"),
     })
 }
 
@@ -269,9 +269,9 @@ fn paste_combo(e: &mut Enigo) -> Result<()> {
 }
 
 fn paste(e: &mut Enigo, text: &str, enter: bool) -> Result<()> {
-    let mut cb = arboard::Clipboard::new().map_err(|err| anyhow!("打不开剪贴板：{err}"))?;
+    let mut cb = arboard::Clipboard::new().map_err(|err| tanyhow!("打不开剪贴板：{err}", "Cannot open the clipboard: {err}"))?;
     let previous = cb.get_text().ok();
-    cb.set_text(text.to_string()).map_err(|err| anyhow!("写不进剪贴板：{err}"))?;
+    cb.set_text(text.to_string()).map_err(|err| tanyhow!("写不进剪贴板：{err}", "Cannot write to the clipboard: {err}"))?;
     thread::sleep(Duration::from_millis(40));
     paste_combo(e)?;
     // 等目标程序把剪贴板读走再恢复
@@ -288,7 +288,7 @@ fn paste(e: &mut Enigo, text: &str, enter: bool) -> Result<()> {
 
 fn copy_selection(e: &mut Enigo) -> Result<String> {
     release_modifiers(e);
-    let mut cb = arboard::Clipboard::new().map_err(|err| anyhow!("打不开剪贴板：{err}"))?;
+    let mut cb = arboard::Clipboard::new().map_err(|err| tanyhow!("打不开剪贴板：{err}", "Cannot open the clipboard: {err}"))?;
     let previous = cb.get_text().ok();
     let _ = cb.clear();
     thread::sleep(Duration::from_millis(30));
@@ -307,7 +307,7 @@ fn copy_selection(e: &mut Enigo) -> Result<String> {
         let _ = cb.set_text(prev);
     }
     if text.trim().is_empty() {
-        bail!("没有取到选中的文字：先用输入法说出文字并选中它");
+        tbail!("没有取到选中的文字：先用输入法说出文字并选中它", "No selected text: dictate with the IME first and select it");
     }
     Ok(text)
 }
@@ -315,7 +315,7 @@ fn copy_selection(e: &mut Enigo) -> Result<String> {
 fn launch(path: &str, args: &[String]) -> Result<()> {
     let path = path.trim();
     if path.is_empty() {
-        bail!("没有填写要启动的应用");
+        tbail!("没有填写要启动的应用", "No app to launch");
     }
     #[cfg(target_os = "macos")]
     {
@@ -327,7 +327,7 @@ fn launch(path: &str, args: &[String]) -> Result<()> {
         if !args.is_empty() {
             cmd.arg("--args").args(args);
         }
-        cmd.spawn().map_err(|e| anyhow!("启动 {path} 失败：{e}"))?;
+        cmd.spawn().map_err(|e| tanyhow!("启动 {path} 失败：{e}", "Failed to launch {path}: {e}"))?;
     }
     #[cfg(windows)]
     {
@@ -340,14 +340,14 @@ fn launch(path: &str, args: &[String]) -> Result<()> {
                 .arg(path)
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
-                .map_err(|e| anyhow!("启动 {path} 失败：{e}"))?;
+                .map_err(|e| tanyhow!("启动 {path} 失败：{e}", "Failed to launch {path}: {e}"))?;
         } else {
-            std::process::Command::new(path).args(args).spawn().map_err(|e| anyhow!("启动 {path} 失败：{e}"))?;
+            std::process::Command::new(path).args(args).spawn().map_err(|e| tanyhow!("启动 {path} 失败：{e}", "Failed to launch {path}: {e}"))?;
         }
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        std::process::Command::new(path).args(args).spawn().map_err(|e| anyhow!("启动 {path} 失败：{e}"))?;
+        std::process::Command::new(path).args(args).spawn().map_err(|e| tanyhow!("启动 {path} 失败：{e}", "Failed to launch {path}: {e}"))?;
     }
     Ok(())
 }
@@ -356,7 +356,7 @@ pub fn open_url(url: &str) -> Result<()> {
     let url = url.trim();
     let lower = url.to_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        bail!("只能打开 http:// 或 https:// 开头的网址");
+        tbail!("只能打开 http:// 或 https:// 开头的网址", "Only http:// or https:// URLs can be opened");
     }
     open_external(url)
 }
@@ -371,15 +371,15 @@ pub fn open_external(target: &str) -> Result<()> {
             .args(["url.dll,FileProtocolHandler", target])
             .creation_flags(0x0800_0000)
             .spawn()
-            .map_err(|e| anyhow!("打不开 {target}：{e}"))?;
+            .map_err(|e| tanyhow!("打不开 {target}：{e}", "Cannot open {target}: {e}"))?;
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(target).spawn().map_err(|e| anyhow!("打不开 {target}：{e}"))?;
+        std::process::Command::new("open").arg(target).spawn().map_err(|e| tanyhow!("打不开 {target}：{e}", "Cannot open {target}: {e}"))?;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        std::process::Command::new("xdg-open").arg(target).spawn().map_err(|e| anyhow!("打不开 {target}：{e}"))?;
+        std::process::Command::new("xdg-open").arg(target).spawn().map_err(|e| tanyhow!("打不开 {target}：{e}", "Cannot open {target}: {e}"))?;
     }
     Ok(())
 }

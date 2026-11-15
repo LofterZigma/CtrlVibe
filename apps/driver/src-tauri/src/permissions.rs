@@ -3,6 +3,7 @@
 //! Windows 上除麦克风外一般无需授权；macOS 需要辅助功能（模拟按键、粘贴）和输入监控两项授权。
 
 use serde::{Deserialize, Serialize};
+use crate::i18n::tr;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -49,11 +50,11 @@ pub const ALL: [PermId; 5] =
 
 fn meta(id: PermId) -> (&'static str, &'static str) {
     match id {
-        PermId::Bluetooth => ("蓝牙", "蓝牙连接键盘"),
-        PermId::InputMonitoring => ("输入监控", "输入法整理快捷键"),
-        PermId::Accessibility => ("辅助功能", "按键映射、文字写入"),
-        PermId::Microphone => ("麦克风", "内部语音转化（录音）"),
-        PermId::SpeechRecognition => ("语音识别", "内部语音转化"),
+        PermId::Bluetooth => (tr("蓝牙", "Bluetooth"), tr("蓝牙连接键盘", "connecting the keyboard over Bluetooth")),
+        PermId::InputMonitoring => (tr("输入监控", "Input Monitoring"), tr("输入法整理快捷键", "the IME polish shortcut")),
+        PermId::Accessibility => (tr("辅助功能", "Accessibility"), tr("按键映射、文字写入", "key mapping and typing")),
+        PermId::Microphone => (tr("麦克风", "Microphone"), tr("内部语音转化（录音）", "built-in speech (recording)")),
+        PermId::SpeechRecognition => (tr("语音识别", "Speech Recognition"), tr("内部语音转化", "built-in speech")),
     }
 }
 
@@ -73,7 +74,7 @@ pub fn check_all() -> Vec<Permission> {
 pub fn open_settings(id: PermId) -> anyhow::Result<()> {
     match platform::settings_url(id) {
         Some(url) => crate::actions::open_external(url),
-        None => anyhow::bail!("这个平台上不需要单独设置这项权限"),
+        None => tbail!("这个平台上不需要单独设置这项权限", "This permission is not needed on this platform"),
     }
 }
 

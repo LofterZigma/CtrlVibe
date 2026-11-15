@@ -14,6 +14,8 @@ import {
   type SourceStatus,
   type View,
 } from "./api";
+import { applyTheme, setLang } from "./i18n";
+import { tr } from "./i18n";
 
 export type Selection =
   | { kind: "key"; index: number }
@@ -21,10 +23,11 @@ export type Selection =
   | { kind: "switch" }
   | { kind: "lights" }
   | { kind: "screen" }
-  | { kind: "mode" };
+  | { kind: "mode" }
+  | { kind: "settings" };
 
 export const SELECTION_LABEL = (s: Selection) =>
-  s.kind === "key" ? `按键 K${s.index + 1}` : { knob: "旋钮", switch: "拨杆", lights: "灯条", screen: "屏幕", mode: "模式" }[s.kind];
+  s.kind === "key" ? tr(`按键 K${s.index + 1}`, `Key K${s.index + 1}`) : { knob: tr("旋钮", "Knob"), switch: tr("拨杆", "Switch"), lights: tr("灯条", "Light bar"), screen: tr("屏幕", "Screen"), mode: tr("模式", "Modes"), settings: tr("设置", "Settings") }[s.kind];
 
 export interface ToastItem {
   id: number;
@@ -125,7 +128,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLight(l);
     });
     reloadConfig();
-    api.settings().then(setSettingsLocal);
+    api.settings().then((s) => {
+      setSettingsLocal(s);
+      // 后端保存的设置为准；和本地缓存不一致时以后端为准
+      applyTheme(s.ui.theme);
+      setLang(s.ui.language);
+    });
     refreshVoice();
 
     listen<View>("core://state", (e) => setView(e.payload)).then((f) => offs.push(f));
@@ -217,7 +225,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const permWhy = useCallback(
     (id: PermId) => {
       const p = perms.find((x) => x.id === id);
-      return p ? `${p.name}权限未开启` : "";
+      return p ? tr(`${p.name}权限未开启`, `${p.name} access is off`) : "";
     },
     [perms],
   );

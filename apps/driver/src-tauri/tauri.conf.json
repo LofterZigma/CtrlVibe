@@ -20,7 +20,10 @@
         "minWidth": 1100,
         "minHeight": 700,
         "visible": false,
-        "center": true
+        "center": true,
+        "decorations": false,
+        "shadow": true,
+        "transparent": false
       }
     ],
     "security": {
@@ -29,7 +32,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "dmg", "app"],
+    "targets": [
+      "nsis",
+      "dmg",
+      "app"
+    ],
     "publisher": "CtrlVibe",
     "category": "Productivity",
     "shortDescription": "CtrlVibe 键盘驱动",
@@ -42,7 +49,9 @@
     ],
     "windows": {
       "nsis": {
-        "languages": ["SimpChinese"],
+        "languages": [
+          "SimpChinese"
+        ],
         "displayLanguageSelector": false,
         "installMode": "currentUser"
       }

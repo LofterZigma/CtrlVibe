@@ -1,6 +1,6 @@
 //! 模型密钥存在系统钥匙串里（Windows 凭据管理器 / macOS 钥匙串），不写进配置文件，也不导出。
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 const SERVICE: &str = "com.ctrlvibe.driver";
@@ -27,7 +27,7 @@ impl Slot {
 }
 
 fn entry(slot: Slot) -> Result<keyring::Entry> {
-    keyring::Entry::new(SERVICE, slot.user()).map_err(|e| anyhow!("打不开系统钥匙串：{e}"))
+    keyring::Entry::new(SERVICE, slot.user()).map_err(|e| tanyhow!("打不开系统钥匙串：{e}", "Cannot open the system keychain: {e}"))
 }
 
 pub fn get(slot: Slot) -> Option<String> {
@@ -40,15 +40,15 @@ pub fn set(slot: Slot, value: &str) -> Result<()> {
         return clear(slot);
     }
     if value.len() > 512 || value.chars().any(char::is_control) {
-        return Err(anyhow!("密钥格式不对"));
+        return Err(tanyhow!("密钥格式不对", "Invalid key format"));
     }
-    entry(slot)?.set_password(value).map_err(|e| anyhow!("密钥保存失败：{e}"))
+    entry(slot)?.set_password(value).map_err(|e| tanyhow!("密钥保存失败：{e}", "Failed to save the key: {e}"))
 }
 
 pub fn clear(slot: Slot) -> Result<()> {
     match entry(slot)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(anyhow!("删除密钥失败：{e}")),
+        Err(e) => Err(tanyhow!("删除密钥失败：{e}", "Failed to delete the key: {e}")),
     }
 }
 

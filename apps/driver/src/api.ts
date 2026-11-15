@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Battery, LightCmd, LightEffect, Link, ScreenFrame, TaskStatus } from "@shared/protocol";
+import type { Battery, LightCmd, LightEffect, LightState, Link, ScreenFrame, TaskStatus } from "@shared/protocol";
+import { tr } from "./i18n";
 
 // —— 配置（与 src-tauri/src/config.rs 对应） ——
 
@@ -92,6 +93,7 @@ export interface Settings {
     maxSecs: number;
   };
   polish: { enabled: boolean; vendor: string; baseUrl: string; model: string; verifiedAt: string | null };
+  ui: { language: "zh" | "en"; theme: "light" | "dark" | "system" };
 }
 
 // —— 运行状态 ——
@@ -199,12 +201,12 @@ export function errText(e: unknown): string {
 // —— 显示用的文案 ——
 
 export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
-  none: "不做任何事",
-  key: "单键",
-  combo: "组合键",
-  macro: "宏",
-  launchApp: "启动应用",
-  openUrl: "打开网址",
+  none: tr("不做任何事", "Do nothing"),
+  key: tr("单键", "Key"),
+  combo: tr("组合键", "Shortcut"),
+  macro: tr("宏", "Macro"),
+  launchApp: tr("启动应用", "Launch app"),
+  openUrl: tr("打开网址", "Open URL"),
 };
 
 export const MOD_LABEL: Record<Mod, { win: string; mac: string }> = {
@@ -216,9 +218,9 @@ export const MOD_LABEL: Record<Mod, { win: string; mac: string }> = {
 };
 
 export const ROUTE_LABEL: Record<VoiceRoute, string> = {
-  paste: "写到光标处",
-  pasteEnter: "写到光标处并回车发送",
-  clipboard: "只放进剪贴板",
+  paste: tr("写到光标处", "Type at cursor"),
+  pasteEnter: tr("写到光标处并回车发送", "Type at cursor and press Enter"),
+  clipboard: tr("只放进剪贴板", "Copy to clipboard only"),
 };
 
 let isMac = false;
@@ -256,17 +258,17 @@ export function comboText(mods: Mod[], key: string): string {
 export function describeAction(a: Action): string {
   switch (a.type) {
     case "none":
-      return "未设置";
+      return tr("未设置", "Not set");
     case "key":
       return keyName(a.key);
     case "combo":
       return comboText(a.mods, a.key);
     case "macro":
       return a.steps
-        .map((s) => (s.type === "key" ? comboText(s.mods, s.key) : s.type === "text" ? `「${s.text}」` : `等 ${s.ms}ms`))
+        .map((s) => (s.type === "key" ? comboText(s.mods, s.key) : s.type === "text" ? `「${s.text}」` : tr(`等 ${s.ms}ms`, `wait ${s.ms}ms`)))
         .join(" → ");
     case "launchApp":
-      return `启动 ${a.path.split(/[\\/]/).pop() || a.path}`;
+      return tr(`启动 ${a.path.split(/[\\/]/).pop() || a.path}`, `Launch ${a.path.split(/[\\/]/).pop() || a.path}`);
     case "openUrl":
       return a.url.replace(/^https?:\/\//, "");
   }
@@ -299,3 +301,20 @@ export function keyFromEvent(e: KeyboardEvent | React.KeyboardEvent): string | n
   if (k.length === 1) return k.toLowerCase();
   return null;
 }
+
+export const LIGHT_STATE_LABEL: Record<LightState, string> = {
+  idle: tr("空闲", "Idle"),
+  processing: tr("处理中", "Processing"),
+  done: tr("完成", "Done"),
+  error: tr("错误", "Error"),
+  recording: tr("录音中", "Recording"),
+  lowBattery: tr("低电", "Low battery"),
+};
+
+export const LIGHT_EFFECT_LABEL: Record<LightEffect, string> = {
+  solid: tr("常亮", "Solid"),
+  breath: tr("呼吸", "Breathe"),
+  blink: tr("闪烁", "Blink"),
+  flow: tr("流水", "Flow"),
+  off: tr("熄灭", "Off"),
+};

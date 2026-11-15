@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot, Notify};
+use crate::i18n::tr;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -195,13 +196,13 @@ impl Core {
         self.pending.lock().unwrap().insert(seq, tx);
         if !self.send(&msg) {
             self.pending.lock().unwrap().remove(&seq);
-            return Err("键盘未连接".into());
+            return Err(tr("键盘未连接", "Keyboard not connected").into());
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(r)) => r,
             _ => {
                 self.pending.lock().unwrap().remove(&seq);
-                Err("键盘没有应答".into())
+                Err(tr("键盘没有应答", "Keyboard did not respond").into())
             }
         }
     }
@@ -267,7 +268,7 @@ impl Core {
                 rec_secs: st.voice.rec_secs(),
                 status: st.voice.status,
                 message: if editing && st.voice.status == TaskStatus::Idle {
-                    "界面编辑中 · 按键不执行".into()
+                    tr("界面编辑中 · 按键不执行", "Editing · keys paused").into()
                 } else {
                     st.voice.message.clone()
                 },
@@ -389,7 +390,7 @@ impl Core {
         for a in released {
             self.input.action_up(&a);
         }
-        self.toast("warn", format!("键盘已断开（{}）", h.link.label()));
+        self.toast("warn", t!("键盘已断开（{}）", "Keyboard disconnected ({})", h.link.label()));
         self.refresh();
         self.emit_state();
         self.wake.notify_one();
@@ -420,7 +421,7 @@ impl Core {
                     st.device_rev_ok = config_rev == st.applied.rev;
                     !st.device_rev_ok
                 };
-                self.toast("ok", format!("{model} 已通过{}连接", link.label()));
+                self.toast("ok", t!("{model} 已通过{}连接", "{model} connected via {}", link.label()));
                 if need_write {
                     // 键盘里存的配置不是当前生效的那份（新键盘或换了电脑），把生效的配置写回去
                     let me = self.clone();
@@ -433,7 +434,7 @@ impl Core {
             }
             DeviceMsg::Ack { seq, ok, error } => {
                 if let Some(tx) = self.pending.lock().unwrap().remove(&seq) {
-                    let _ = tx.send(if ok { Ok(()) } else { Err(error.unwrap_or_else(|| "键盘拒绝".into())) });
+                    let _ = tx.send(if ok { Ok(()) } else { Err(error.unwrap_or_else(|| tr("键盘拒绝", "Keyboard rejected it").into())) });
                 }
             }
             DeviceMsg::Pong { .. } => {}
@@ -461,7 +462,7 @@ impl Core {
                     tauri::async_runtime::spawn(async move {
                         for a in actions {
                             if let Err(e) = me.input.action_tap(&a) {
-                                me.action_error(format!("拨杆动作失败：{e}"));
+                                me.action_error(t!("拨杆动作失败：{e}", "Switch action failed: {e}"));
                             }
                             tokio::time::sleep(Duration::from_millis(80)).await;
                         }
@@ -487,7 +488,7 @@ impl Core {
         if permissions::check(PermId::Accessibility).usable() {
             true
         } else {
-            self.action_error("没有辅助功能权限，按键映射和文字写入不可用".into());
+            self.action_error(tr("没有辅助功能权限，按键映射和文字写入不可用", "No Accessibility access; key mapping and typing are unavailable").into());
             false
         }
     }
@@ -526,7 +527,7 @@ impl Core {
             if *a != Action::None && self.can_inject() {
                 for _ in 0..delta.unsigned_abs().min(10) {
                     if let Err(e) = self.input.action_tap(a) {
-                        self.action_error(format!("旋钮：{e}"));
+                        self.action_error(t!("旋钮：{e}", "Knob: {e}"));
                         break;
                     }
                 }
@@ -565,7 +566,7 @@ impl Core {
         if let Some(a) = run.filter(|a| *a != Action::None) {
             if self.can_inject() {
                 if let Err(e) = self.input.action_tap(&a) {
-                    self.action_error(format!("旋钮：{e}"));
+                    self.action_error(t!("旋钮：{e}", "Knob: {e}"));
                 }
             }
         }
@@ -578,7 +579,7 @@ impl Core {
         if knob.press != Action::None {
             if self.can_inject() {
                 if let Err(e) = self.input.action_tap(&knob.press) {
-                    self.action_error(format!("旋钮按下：{e}"));
+                    self.action_error(t!("旋钮按下：{e}", "Knob press: {e}"));
                 }
             }
             return;
@@ -618,7 +619,7 @@ impl Core {
     /// 同步：草稿生效并写进键盘
     pub async fn sync(&self) -> Result<(), String> {
         if self.current_link().is_none() {
-            return Err("键盘未连接，连上后再同步".into());
+            return Err(tr("键盘未连接，连上后再同步", "Keyboard not connected; connect it to sync").into());
         }
         let previous = {
             let mut st = self.st.lock().unwrap();
@@ -640,7 +641,7 @@ impl Core {
             Err(e) => {
                 self.st.lock().unwrap().applied = previous;
                 self.emit_state();
-                Err(format!("同步失败：{e}"))
+                Err(t!("同步失败：{e}", "Sync failed: {e}"))
             }
         }
     }
@@ -694,9 +695,9 @@ fn host_name() -> String {
     let os = if cfg!(target_os = "macos") { "macOS" } else if cfg!(windows) { "Windows" } else { "Linux" };
     let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
     if name.is_empty() {
-        format!("CtrlVibe 驱动 · {os}")
+        t!("CtrlVibe 驱动 · {os}", "CtrlVibe driver · {os}")
     } else {
-        format!("CtrlVibe 驱动 · {name} · {os}")
+        t!("CtrlVibe 驱动 · {name} · {os}", "CtrlVibe driver · {name} · {os}")
     }
 }
 

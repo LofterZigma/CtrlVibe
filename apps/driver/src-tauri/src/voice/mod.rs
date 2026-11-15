@@ -17,12 +17,13 @@ use crate::config::{NativeProvider, VoiceMethod, VoiceRoute, VoiceSource};
 use crate::engine::Core;
 use crate::permissions::{self, PermId};
 use crate::secrets::{self, Slot};
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use ckp::{LightState, TaskStatus};
 use recorder::Recording;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use crate::i18n::tr;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -70,10 +71,10 @@ impl Voice {
 /// 内部语音转化能不能用，不能用时说明原因
 pub fn internal_blocker() -> Option<String> {
     if !permissions::check(PermId::Microphone).usable() {
-        return Some("没有麦克风权限".into());
+        return Some(tr("没有麦克风权限", "No microphone access").into());
     }
     if !permissions::check(PermId::SpeechRecognition).usable() {
-        return Some("没有语音识别权限".into());
+        return Some(tr("没有语音识别权限", "No speech recognition access").into());
     }
     None
 }
@@ -114,7 +115,7 @@ pub fn on_record(core: Arc<Core>, down: bool) {
                 core.st.lock().unwrap().voice.ignore_up = true;
                 stop(core);
             }
-            Phase::Processing => show(&core, TaskStatus::Processing, "上一段还在处理，请稍等", 0),
+            Phase::Processing => show(&core, TaskStatus::Processing, tr("上一段还在处理，请稍等", "Still processing the last one, please wait"), 0),
         }
     } else {
         let should_stop = {
@@ -135,7 +136,7 @@ pub fn on_record(core: Arc<Core>, down: bool) {
 
 fn start(core: &Arc<Core>) {
     if let Some(why) = internal_blocker() {
-        fail(core, format!("{why}，无法录音"));
+        fail(core, t!("{why}，无法录音", "{why}; cannot record"));
         return;
     }
     match Recording::start() {
@@ -147,7 +148,7 @@ fn start(core: &Arc<Core>) {
                 st.voice.started = Some(Instant::now());
                 st.voice.down_at = Some(Instant::now());
                 st.voice.ignore_up = false;
-                st.voice.set_status(TaskStatus::Idle, "松开或再按一下结束".into(), 0);
+                st.voice.set_status(TaskStatus::Idle, tr("松开或再按一下结束", "Release or press again to stop").into(), 0);
             }
             core.refresh();
         }
@@ -162,7 +163,7 @@ pub fn check_timeout(core: &Arc<Core>) {
             && st.voice.started.is_some_and(|t| t.elapsed() >= Duration::from_secs(st.settings.voice.max_secs as u64))
     };
     if over {
-        core.toast("warn", "录音到达时长上限，已自动结束");
+        core.toast("warn", tr("录音到达时长上限，已自动结束", "Recording hit the time limit and stopped"));
         stop(core.clone());
     }
 }
@@ -174,19 +175,19 @@ fn stop(core: Arc<Core>) {
             return;
         }
         st.voice.phase = Phase::Processing;
-        st.voice.set_status(TaskStatus::Processing, "识别整理中…".into(), 0);
+        st.voice.set_status(TaskStatus::Processing, tr("识别整理中…", "Transcribing…").into(), 0);
         st.voice.rec.take()
     };
     core.refresh();
     let Some(rec) = rec else {
-        fail(&core, "录音丢失");
+        fail(&core, tr("录音丢失", "Recording lost"));
         return;
     };
     tauri::async_runtime::spawn(async move {
         let samples = match tokio::task::spawn_blocking(move || rec.finish()).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => return fail(&core, format!("{e}")),
-            Err(e) => return fail(&core, format!("录音线程出错：{e}")),
+            Err(e) => return fail(&core, t!("录音线程出错：{e}", "Recording thread error: {e}")),
         };
         process(core, samples).await;
     });
@@ -204,31 +205,31 @@ async fn polish_or_raw(core: &Core, raw: String) -> Outcome {
         return Outcome { text: raw, note: None };
     }
     if !polish.enabled {
-        return Outcome { text: raw, note: Some("云整理已关闭，写入原文".into()) };
+        return Outcome { text: raw, note: Some(tr("云整理已关闭，写入原文", "Cloud polish is off; wrote the original text").into()) };
     }
     let Some(key) = secrets::get(Slot::Polish) else {
-        return Outcome { text: raw, note: Some("未登录云整理，写入原文".into()) };
+        return Outcome { text: raw, note: Some(tr("未登录云整理，写入原文", "Not signed in to cloud polish; wrote the original text").into()) };
     };
-    show(core, TaskStatus::Processing, "云整理中…", 0);
+    show(core, TaskStatus::Processing, tr("云整理中…", "Polishing…"), 0);
     match llm::polish(&polish.base_url, &key, &polish.model, &raw).await {
         Ok(t) if !t.trim().is_empty() => Outcome { text: t, note: None },
-        Ok(_) => Outcome { text: raw, note: Some("云整理返回空，写入原文".into()) },
+        Ok(_) => Outcome { text: raw, note: Some(tr("云整理返回空，写入原文", "Cloud polish returned nothing; wrote the original text").into()) },
         Err(e) => {
             log::warn!("{e}");
-            Outcome { text: raw, note: Some(format!("{e}；已写入原文")) }
+            Outcome { text: raw, note: Some(t!("{e}；已写入原文", "{e}; wrote the original text")) }
         }
     }
 }
 
 fn need_key(slot: Slot, what: &str) -> Result<String> {
-    secrets::get(slot).ok_or_else(|| anyhow!("还没有填写{what}的密钥"))
+    secrets::get(slot).ok_or_else(|| tanyhow!("还没有填写{what}的密钥", "No API key set for {what}"))
 }
 
 async fn recognize(core: &Core, wav: Vec<u8>) -> Result<Outcome> {
     let v = core.st.lock().unwrap().settings.voice.clone();
     match v.method {
         VoiceMethod::Native => {
-            let key = need_key(Slot::Native, "音频模型")?;
+            let key = need_key(Slot::Native, tr("音频模型", "the audio model"))?;
             let r = match v.native.provider {
                 NativeProvider::Gemini => llm::native_gemini(&v.native.base_url, &key, &v.native.model, &wav).await,
                 NativeProvider::OpenaiAudio => llm::native_openai(&v.native.base_url, &key, &v.native.model, &wav).await,
@@ -238,19 +239,19 @@ async fn recognize(core: &Core, wav: Vec<u8>) -> Result<Outcome> {
                 Err(e) => {
                     // 直出失败时，如果转写服务也配了，退一步转写出原文写进去
                     let Some(asr_key) = secrets::get(Slot::Asr) else { return Err(e) };
-                    show(core, TaskStatus::Processing, "直出失败，改用转写…", 0);
+                    show(core, TaskStatus::Processing, tr("直出失败，改用转写…", "Direct mode failed, transcribing instead…"), 0);
                     let raw = llm::transcribe(&v.asr.base_url, &asr_key, &v.asr.model, &v.asr.language, wav).await?;
-                    Ok(Outcome { text: raw, note: Some(format!("{e}；已写入原始转写")) })
+                    Ok(Outcome { text: raw, note: Some(t!("{e}；已写入原始转写", "{e}; wrote the raw transcript")) })
                 }
             }
         }
         VoiceMethod::Hybrid => {
-            let key = need_key(Slot::Asr, "转写服务")?;
+            let key = need_key(Slot::Asr, tr("转写服务", "the transcription service"))?;
             let raw = llm::transcribe(&v.asr.base_url, &key, &v.asr.model, &v.asr.language, wav).await?;
             Ok(polish_or_raw(core, raw).await)
         }
         VoiceMethod::Offline => {
-            show(core, TaskStatus::Processing, "本机转写中…", 0);
+            show(core, TaskStatus::Processing, tr("本机转写中…", "Transcribing on device…"), 0);
             let raw = llm::offline_whisper(&v.offline.exe_path, &v.offline.model_path, &v.offline.language, wav).await?;
             Ok(polish_or_raw(core, raw).await)
         }
@@ -261,13 +262,13 @@ async fn process(core: Arc<Core>, samples: Vec<f32>) {
     if samples.len() < (recorder::TARGET_RATE as usize) * 3 / 10 {
         let mut st = core.st.lock().unwrap();
         st.voice.phase = Phase::Idle;
-        st.voice.set_status(TaskStatus::Idle, "录音太短，已取消".into(), 3);
+        st.voice.set_status(TaskStatus::Idle, tr("录音太短，已取消", "Recording too short, canceled").into(), 3);
         drop(st);
         core.refresh();
         return;
     }
     if recorder::peak(&samples) < 0.004 {
-        return fail(&core, "没有录到声音，检查麦克风");
+        return fail(&core, tr("没有录到声音，检查麦克风", "No sound recorded; check the microphone"));
     }
     let wav = recorder::encode_wav(&samples);
     let out = match recognize(&core, wav).await {
@@ -279,7 +280,7 @@ async fn process(core: Arc<Core>, samples: Vec<f32>) {
 
 async fn write(core: Arc<Core>, out: Outcome) {
     if out.text.trim().is_empty() {
-        return fail(&core, "没有识别到说话内容");
+        return fail(&core, tr("没有识别到说话内容", "No speech recognized"));
     }
     let route = {
         let st = core.st.lock().unwrap();
@@ -289,18 +290,18 @@ async fn write(core: Arc<Core>, out: Outcome) {
     let result = match route {
         VoiceRoute::Clipboard => {
             core.input.send(crate::actions::Job::ToClipboard { text: out.text.clone() });
-            Ok("已放进剪贴板")
+            Ok(tr("已放进剪贴板", "Copied"))
         }
         VoiceRoute::Paste | VoiceRoute::PasteEnter => {
             if !permissions::check(PermId::Accessibility).usable() {
                 core.input.send(crate::actions::Job::ToClipboard { text: out.text.clone() });
-                Err(anyhow!("没有辅助功能权限，文字已放进剪贴板"))
+                Err(tanyhow!("没有辅助功能权限，文字已放进剪贴板", "No Accessibility access; text copied to clipboard"))
             } else {
                 core.input.paste(out.text.clone(), route == VoiceRoute::PasteEnter).await.map(|_| {
                     if route == VoiceRoute::PasteEnter {
-                        "已写入并发送"
+                        tr("已写入并发送", "Typed and sent")
                     } else {
-                        "已写入"
+                        tr("已写入", "Typed")
                     }
                 })
             }
@@ -309,8 +310,8 @@ async fn write(core: Arc<Core>, out: Outcome) {
     match result {
         Ok(what) => {
             let msg = match &out.note {
-                Some(note) => format!("{what} {n} 字 · {note}"),
-                None => format!("{what} {n} 字"),
+                Some(note) => t!("{what} {n} 字 · {note}", "{what} {n} chars · {note}"),
+                None => t!("{what} {n} 字", "{what} {n} chars"),
             };
             {
                 let mut st = core.st.lock().unwrap();
@@ -336,11 +337,11 @@ pub async fn ime_polish(core: Arc<Core>) {
             return;
         }
         st.voice.phase = Phase::Processing;
-        st.voice.set_status(TaskStatus::Processing, "读取选中文字…".into(), 0);
+        st.voice.set_status(TaskStatus::Processing, tr("读取选中文字…", "Reading selected text…").into(), 0);
     }
     core.refresh();
     if !permissions::check(PermId::Accessibility).usable() {
-        return fail(&core, "没有辅助功能权限，无法读取选中文字");
+        return fail(&core, tr("没有辅助功能权限，无法读取选中文字", "No Accessibility access; cannot read the selection"));
     }
     let raw = match core.input.copy_selection().await {
         Ok(t) => t,
@@ -349,7 +350,7 @@ pub async fn ime_polish(core: Arc<Core>) {
     let out = polish_or_raw(&core, raw.clone()).await;
     if out.note.is_some() || out.text == raw {
         // 没有整理成功：原文本来就在光标处，保持不动
-        let msg = out.note.unwrap_or_else(|| "内容无需整理".into()).replace("写入原文", "保留原文");
+        let msg = out.note.unwrap_or_else(|| tr("内容无需整理", "Nothing to polish").into()).replace(tr("写入原文", "wrote the original text"), tr("保留原文", "kept the original text"));
         {
             let mut st = core.st.lock().unwrap();
             st.voice.phase = Phase::Idle;
@@ -366,7 +367,7 @@ pub async fn ime_polish(core: Arc<Core>) {
             {
                 let mut st = core.st.lock().unwrap();
                 st.voice.phase = Phase::Idle;
-                st.voice.set_status(TaskStatus::Done, format!("已整理替换 {n} 字"), 4);
+                st.voice.set_status(TaskStatus::Done, t!("已整理替换 {n} 字", "Polished and replaced {n} chars"), 4);
                 st.flash = Some((LightState::Done, Instant::now()));
             }
             core.refresh();
@@ -400,16 +401,16 @@ pub fn source_status(core: &Core) -> SourceStatus {
     let summary = match s.voice.source {
         VoiceSource::Ime => {
             if !permissions::check(PermId::Accessibility).usable() {
-                problems.push("需要辅助功能权限才能读取和替换选中文字".into());
+                problems.push(tr("需要辅助功能权限才能读取和替换选中文字", "Accessibility access is needed to read and replace the selection").into());
             }
             if !permissions::check(PermId::InputMonitoring).usable() {
-                problems.push("需要输入监控权限才能使用整理快捷键".into());
+                problems.push(tr("需要输入监控权限才能使用整理快捷键", "Input Monitoring access is needed for the polish shortcut").into());
             }
             let app = match s.voice.ime.app {
-                crate::config::ImeApp::Wechat => "微信输入法",
-                crate::config::ImeApp::Doubao => "豆包输入法",
+                crate::config::ImeApp::Wechat => tr("微信输入法", "WeChat IME"),
+                crate::config::ImeApp::Doubao => tr("豆包输入法", "Doubao IME"),
             };
-            format!("{app} · 选中文字后按 {} 或 Record 键整理", s.voice.ime.hotkey)
+            t!("{app} · 选中文字后按 {} 或 Record 键整理", "{app} · select text, then press {} or Record to polish", s.voice.ime.hotkey)
         }
         VoiceSource::Internal => {
             if let Some(why) = internal_blocker() {
@@ -418,21 +419,21 @@ pub fn source_status(core: &Core) -> SourceStatus {
             match s.voice.method {
                 VoiceMethod::Native => {
                     if !keys.native {
-                        problems.push("还没有填写音频模型的密钥".into());
+                        problems.push(tr("还没有填写音频模型的密钥", "No API key set for the audio model").into());
                     }
-                    format!("直出 · {}", s.voice.native.model)
+                    t!("直出 · {}", "Direct · {}", s.voice.native.model)
                 }
                 VoiceMethod::Hybrid => {
                     if !keys.asr {
-                        problems.push("还没有填写转写服务的密钥".into());
+                        problems.push(tr("还没有填写转写服务的密钥", "No API key set for the transcription service").into());
                     }
-                    format!("转写后整理 · {}", s.voice.asr.model)
+                    t!("转写后整理 · {}", "Transcribe + polish · {}", s.voice.asr.model)
                 }
                 VoiceMethod::Offline => {
                     if s.voice.offline.exe_path.trim().is_empty() || s.voice.offline.model_path.trim().is_empty() {
-                        problems.push("还没有设置本机转写程序和模型".into());
+                        problems.push(tr("还没有设置本机转写程序和模型", "On-device transcriber and model not set").into());
                     }
-                    "本机离线转写 · whisper.cpp".into()
+                    tr("本机离线转写 · whisper.cpp", "On-device · whisper.cpp").into()
                 }
             }
         }

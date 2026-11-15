@@ -574,6 +574,31 @@ pub struct PolishSettings {
     pub verified_at: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    #[default]
+    Zh,
+    En,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+    System,
+}
+
+/// 界面偏好
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSettings {
+    pub language: Language,
+    pub theme: Theme,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -581,6 +606,8 @@ pub struct Settings {
     pub autostart: bool,
     pub voice: VoiceSettings,
     pub polish: PolishSettings,
+    #[serde(default)]
+    pub ui: UiSettings,
 }
 
 impl Default for Settings {
@@ -613,6 +640,7 @@ impl Default for Settings {
                 model: "deepseek-chat".into(),
                 verified_at: None,
             },
+            ui: UiSettings::default(),
         }
     }
 }

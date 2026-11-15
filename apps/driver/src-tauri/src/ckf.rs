@@ -9,9 +9,10 @@
 //! 拿到真实的旧文件后应以它为准调整 [`legacy_json`] 和 [`legacy_ini`]。
 
 use crate::config::{Action, Config, MacroStep, Mod, ModelEntry, Mode, PolishSettings, SwitchPosition, VoiceSettings, COLOR_ASK, COLOR_AUTO, COLOR_SAFE};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use crate::i18n::tr;
 
 pub const FORMAT: &str = "ctrlvibe-ckf";
 
@@ -79,12 +80,12 @@ fn decode_text(bytes: &[u8]) -> String {
 
 pub fn import(bytes: &[u8]) -> Result<Imported> {
     if bytes.len() > 4 * 1024 * 1024 {
-        bail!("文件超过 4MB，不像是配置文件");
+        tbail!("文件超过 4MB，不像是配置文件", "The file is over 4 MB and is not a config file");
     }
     let text = decode_text(bytes);
     let trimmed = text.trim_start();
     let mut out = if trimmed.starts_with('{') {
-        let value: Value = serde_json::from_str(trimmed).context("文件不是有效的 JSON")?;
+        let value: Value = serde_json::from_str(trimmed).context(tr("文件不是有效的 JSON", "The file is not valid JSON"))?;
         if value.get("format").and_then(Value::as_str) == Some(FORMAT) {
             current(value)?
         } else {
@@ -101,9 +102,9 @@ pub fn import(bytes: &[u8]) -> Result<Imported> {
 fn current(value: Value) -> Result<Imported> {
     let version = value.get("version").and_then(Value::as_u64).unwrap_or(0) as u32;
     if version > crate::config::CONFIG_VERSION {
-        bail!("这是更新版本（v{version}）的配置文件，请先升级软件");
+        tbail!("这是更新版本（v{version}）的配置文件，请先升级软件", "This config is from a newer version (v{version}); update CtrlVibe first");
     }
-    let file: CkfFile = serde_json::from_value(value).context("配置文件内容不完整")?;
+    let file: CkfFile = serde_json::from_value(value).context(tr("配置文件内容不完整", "The config file is incomplete"))?;
     let mut voice = file.voice;
     if let Some(v) = voice.as_mut() {
         v.hold_ms = v.hold_ms.clamp(150, 2000);
@@ -114,7 +115,7 @@ fn current(value: Value) -> Result<Imported> {
         polish: file.polish.map(|p| (p.enabled, p.vendor, p.base_url, p.model)),
         source_version: version,
         legacy: false,
-        notes: vec!["文件里不含密钥，导入后如需云整理或语音模型，请重新填写密钥".into()],
+        notes: vec![tr("文件里不含密钥，导入后如需云整理或语音模型，请重新填写密钥", "The file has no API keys; enter them again for cloud polish or voice models").into()],
         external: vec![],
     })
 }
@@ -124,7 +125,7 @@ fn current(value: Value) -> Result<Imported> {
 /// "ctrl+shift+p" → ([Ctrl, Shift], "p")
 pub fn parse_combo(s: &str) -> Result<(Vec<Mod>, String)> {
     let parts: Vec<String> = s.split('+').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()).collect();
-    let Some((key, mods)) = parts.split_last() else { bail!("组合键是空的") };
+    let Some((key, mods)) = parts.split_last() else { tbail!("组合键是空的", "The shortcut is empty") };
     let mut out = Vec::new();
     for m in mods {
         out.push(match m.as_str() {
@@ -133,7 +134,7 @@ pub fn parse_combo(s: &str) -> Result<(Vec<Mod>, String)> {
             "alt" | "option" | "opt" => Mod::Alt,
             "win" | "meta" | "cmd" | "command" | "super" => Mod::Meta,
             "mod" | "cmdorctrl" | "commandorcontrol" => Mod::Mod,
-            other => bail!("认不出修饰键「{other}」"),
+            other => tbail!("认不出修饰键「{other}」", "Unknown modifier \"{other}\""),
         });
     }
     Ok((out, normalize_key(key)))
@@ -159,7 +160,7 @@ fn parse_macro(s: &str) -> Result<Vec<MacroStep>> {
         }
         let lower = item.to_lowercase();
         if let Some(rest) = lower.strip_prefix("delay").or_else(|| lower.strip_prefix("wait")) {
-            let ms: u32 = rest.trim_start_matches([':', ' ']).trim().trim_end_matches("ms").parse().context("宏里的等待时间不是数字")?;
+            let ms: u32 = rest.trim_start_matches([':', ' ']).trim().trim_end_matches("ms").parse().context(tr("宏里的等待时间不是数字", "A wait time in the macro is not a number"))?;
             steps.push(MacroStep::Delay { ms: ms.min(10_000) });
         } else if lower.starts_with("text") {
             let text = item[4..].trim_start_matches([':', ' ']).to_string();
@@ -170,7 +171,7 @@ fn parse_macro(s: &str) -> Result<Vec<MacroStep>> {
         }
     }
     if steps.is_empty() {
-        bail!("宏是空的");
+        tbail!("宏是空的", "The macro is empty");
     }
     Ok(steps)
 }
@@ -188,7 +189,7 @@ fn legacy_action(kind: &str, value: &str, args: &[String]) -> Result<Action> {
         "text" => Action::Macro { steps: vec![MacroStep::Text { text: value.into() }] },
         "app" | "launch" | "run" => Action::LaunchApp { path: value.into(), args: args.to_vec() },
         "url" | "link" | "web" => Action::OpenUrl { url: value.into() },
-        other => bail!("认不出动作类型「{other}」"),
+        other => tbail!("认不出动作类型「{other}」", "Unknown action type \"{other}\""),
     })
 }
 
@@ -201,9 +202,9 @@ fn blank_mode(name: &str, index: usize) -> Mode {
         keys: vec![Default::default(); ckp::KEY_COUNT],
         models: template.map(|m| m.models.clone()).unwrap_or_default(),
         switch: vec![
-            SwitchPosition { name: "只读".into(), color: COLOR_SAFE.into(), actions: vec![] },
-            SwitchPosition { name: "询问".into(), color: COLOR_ASK.into(), actions: vec![] },
-            SwitchPosition { name: "自动".into(), color: COLOR_AUTO.into(), actions: vec![] },
+            SwitchPosition { name: tr("只读", "Read-only").into(), color: COLOR_SAFE.into(), actions: vec![] },
+            SwitchPosition { name: tr("询问", "Ask").into(), color: COLOR_ASK.into(), actions: vec![] },
+            SwitchPosition { name: tr("自动", "Auto").into(), color: COLOR_AUTO.into(), actions: vec![] },
         ],
         voice_route: Default::default(),
         on_activate: Action::None,
@@ -215,11 +216,11 @@ fn legacy_json(v: &Value) -> Result<Imported> {
     let profiles = v
         .get("profiles")
         .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("认不出这个 .ckf 文件：既不是 v4 格式，也没有旧版的 profiles 字段"))?;
-    let mut notes = vec![format!("从旧版 v{version} 配置转换而来")];
+        .ok_or_else(|| tanyhow!("认不出这个 .ckf 文件：既不是 v4 格式，也没有旧版的 profiles 字段", "Unrecognized .ckf file: not v4 and no legacy profiles field"))?;
+    let mut notes = vec![t!("从旧版 v{version} 配置转换而来", "Converted from a legacy v{version} config")];
     let mut config = Config { modes: vec![], ..Config::default() };
     for (pi, p) in profiles.iter().enumerate() {
-        let name = p.get("name").and_then(Value::as_str).unwrap_or("未命名模式");
+        let name = p.get("name").and_then(Value::as_str).unwrap_or(tr("未命名模式", "Unnamed mode"));
         let mut mode = blank_mode(name, pi);
         if let Some(keys) = p.get("keys").and_then(Value::as_array) {
             for (ki, k) in keys.iter().enumerate().take(ckp::KEY_COUNT) {
@@ -233,7 +234,7 @@ fn legacy_json(v: &Value) -> Result<Imported> {
                     .unwrap_or_default();
                 match legacy_action(kind, value, &args) {
                     Ok(action) => mode.keys[ki] = crate::config::KeyBinding { label, action },
-                    Err(e) => notes.push(format!("{name} · K{}：{e}，已留空", ki + 1)),
+                    Err(e) => notes.push(t!("{name} · K{}：{e}，已留空", "{name} · K{}: {e}; left empty", ki + 1)),
                 }
             }
         }
@@ -265,7 +266,7 @@ fn legacy_json(v: &Value) -> Result<Imported> {
     if let Some(b) = v.pointer("/screen/brightness").and_then(Value::as_u64) {
         config.screen.brightness = b.min(100) as u8;
     }
-    notes.push("旧版没有的设置（灯效、旋钮、语音走向）使用默认值".into());
+    notes.push(tr("旧版没有的设置（灯效、旋钮、语音走向）使用默认值", "Settings missing from the legacy file (lights, knob, voice output) use defaults").into());
     Ok(Imported { config, voice: None, polish: None, source_version: version, legacy: true, notes, external: vec![] })
 }
 
@@ -290,7 +291,7 @@ fn legacy_ini(text: &str) -> Result<Imported> {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else {
-            notes.push(format!("第 {} 行看不懂，已跳过", ln + 1));
+            notes.push(t!("第 {} 行看不懂，已跳过", "Skipped unreadable line {}", ln + 1));
             continue;
         };
         let (k, v) = (k.trim().to_lowercase(), v.trim());
@@ -322,7 +323,7 @@ fn legacy_ini(text: &str) -> Result<Imported> {
             };
             match legacy_action(kind, &value, &args) {
                 Ok(action) => mode.keys[n - 1] = crate::config::KeyBinding { label: label.into(), action },
-                Err(e) => notes.push(format!("{mname} · K{n}：{e}，已留空")),
+                Err(e) => notes.push(t!("{mname} · K{n}：{e}，已留空", "{mname} · K{n}: {e}; left empty")),
             }
         } else if let Some(n) = k.strip_prefix("switch").and_then(|n| n.parse::<usize>().ok()) {
             if (1..=ckp::SWITCH_POSITIONS).contains(&n) {
@@ -345,10 +346,10 @@ fn legacy_ini(text: &str) -> Result<Imported> {
         }
     }
     if !saw_any || config.modes.is_empty() {
-        bail!("认不出这个 .ckf 文件：里面没有任何模式（[profile.名称]）");
+        tbail!("认不出这个 .ckf 文件：里面没有任何模式（[profile.名称]）", "Unrecognized .ckf file: no modes ([profile.name]) found");
     }
-    notes.insert(0, format!("从旧版 v{version} 配置转换而来"));
-    notes.push("旧版没有的设置（灯效、旋钮、语音走向）使用默认值".into());
+    notes.insert(0, t!("从旧版 v{version} 配置转换而来", "Converted from a legacy v{version} config"));
+    notes.push(tr("旧版没有的设置（灯效、旋钮、语音走向）使用默认值", "Settings missing from the legacy file (lights, knob, voice output) use defaults").into());
     Ok(Imported { config, voice: None, polish: None, source_version: version, legacy: true, notes, external: vec![] })
 }
 

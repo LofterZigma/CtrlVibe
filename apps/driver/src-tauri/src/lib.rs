@@ -1,3 +1,5 @@
+#[macro_use]
+mod i18n;
 mod actions;
 mod ckf;
 mod config;
@@ -19,6 +21,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use crate::i18n::tr;
 
 type CoreState<'a> = State<'a, Arc<Core>>;
 
@@ -90,18 +93,18 @@ fn export_config(core: CoreState, path: String) -> Result<(), String> {
         let st = core.st.lock().unwrap();
         ckf::export(&st.draft, &st.settings.voice, &st.settings.polish)
     };
-    std::fs::write(&path, text).map_err(|e| format!("写入文件失败：{e}"))
+    std::fs::write(&path, text).map_err(|e| t!("写入文件失败：{e}", "Failed to write the file: {e}"))
 }
 
 #[tauri::command]
 fn import_preview(path: String) -> Result<ckf::Imported, String> {
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| t!("读取文件失败：{e}", "Failed to read the file: {e}"))?;
     ckf::import(&bytes).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
 fn import_apply(app: AppHandle, core: CoreState, path: String) -> Result<usize, String> {
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| t!("读取文件失败：{e}", "Failed to read the file: {e}"))?;
     let imported = ckf::import(&bytes).map_err(|e| format!("{e:#}"))?;
     {
         let mut st = core.st.lock().unwrap();
@@ -146,7 +149,10 @@ fn set_settings(app: AppHandle, core: CoreState, mut settings: Settings) -> Sett
         st.settings = settings.clone();
         core.store.save_settings(&settings);
     }
+    apply_language(&app, settings.ui.language);
     register_hotkey(&app, &core);
+    // 键盘屏幕上的文字也跟着换语言
+    core.refresh_force();
     core.emit_state();
     settings
 }
@@ -164,7 +170,7 @@ fn clear_secret(slot: Slot) -> Result<(), String> {
 #[tauri::command]
 async fn account_login(core: CoreState<'_>, vendor: String, base_url: String, model: String, key: String) -> Result<Settings, String> {
     let key = key.trim().to_string();
-    let key = if key.is_empty() { secrets::get(Slot::Polish).ok_or("请填写密钥")? } else { key };
+    let key = if key.is_empty() { secrets::get(Slot::Polish).ok_or(tr("请填写密钥", "Enter an API key"))? } else { key };
     voice::llm::verify_polish(&base_url, &key, &model).await.map_err(err)?;
     secrets::set(Slot::Polish, &key).map_err(err)?;
     let mut st = core.st.lock().unwrap();
@@ -210,7 +216,7 @@ fn get_autostart(app: AppHandle) -> bool {
 #[tauri::command]
 fn set_autostart(app: AppHandle, core: CoreState, enabled: bool) -> Result<bool, String> {
     let al = app.autolaunch();
-    if enabled { al.enable() } else { al.disable() }.map_err(|e| format!("设置开机自启失败：{e}"))?;
+    if enabled { al.enable() } else { al.disable() }.map_err(|e| t!("设置开机自启失败：{e}", "Failed to set start at login: {e}"))?;
     let mut st = core.st.lock().unwrap();
     st.settings.autostart = enabled;
     core.store.save_settings(&st.settings);
@@ -223,7 +229,7 @@ fn set_autostart(app: AppHandle, core: CoreState, enabled: bool) -> Result<bool,
 async fn test_action(core: CoreState<'_>, action: Action, delay_ms: u64) -> Result<(), String> {
     tokio::time::sleep(std::time::Duration::from_millis(delay_ms.min(5000))).await;
     if !permissions::check(PermId::Accessibility).usable() {
-        return Err("没有辅助功能权限".into());
+        return Err(tr("没有辅助功能权限", "No Accessibility access").into());
     }
     core.input.action_tap(&action).map_err(err)
 }
@@ -262,7 +268,7 @@ fn register_hotkey(app: &AppHandle, core: &Arc<Core>) {
         return;
     }
     if !permissions::check(PermId::InputMonitoring).usable() {
-        core.toast("warn", "没有输入监控权限，输入法整理快捷键不可用");
+        core.toast("warn", tr("没有输入监控权限，输入法整理快捷键不可用", "No Input Monitoring access; the IME polish shortcut is unavailable"));
         return;
     }
     let c = core.clone();
@@ -271,7 +277,7 @@ fn register_hotkey(app: &AppHandle, core: &Arc<Core>) {
             tauri::async_runtime::spawn(voice::ime_polish(c.clone()));
         }
     }) {
-        core.toast("error", format!("快捷键 {hotkey} 注册失败：{e}"));
+        core.toast("error", t!("快捷键 {hotkey} 注册失败：{e}", "Failed to register shortcut {hotkey}: {e}"));
     }
 }
 
@@ -302,24 +308,48 @@ fn refresh_tray_autostart(app: &AppHandle, enabled: bool) {
     }
 }
 
+/// 托盘菜单里的文字项，换语言时改文字
+struct TrayItems {
+    show: MenuItem<tauri::Wry>,
+    reconnect: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+/// 后端文案（提示、键盘屏幕、托盘）切到设置里的语言
+fn apply_language(app: &AppHandle, lang: config::Language) {
+    i18n::set_english(lang == config::Language::En);
+    if let Some(t) = app.try_state::<TrayItems>() {
+        let _ = t.show.set_text(tr("打开 CtrlVibe", "Open CtrlVibe"));
+        let _ = t.reconnect.set_text(tr("重新连接键盘", "Reconnect keyboard"));
+        let _ = t.quit.set_text(tr("退出", "Quit"));
+    }
+    if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
+        let _ = item.set_text(tr("开机自启", "Start at login"));
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(tr("CtrlVibe 键盘驱动", "CtrlVibe keyboard driver")));
+    }
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "打开 CtrlVibe", true, None::<&str>)?;
-    let reconnect = MenuItem::with_id(app, "reconnect", "重新连接键盘", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", tr("打开 CtrlVibe", "Open CtrlVibe"), true, None::<&str>)?;
+    let reconnect = MenuItem::with_id(app, "reconnect", tr("重新连接键盘", "Reconnect keyboard"), true, None::<&str>)?;
     let autostart = CheckMenuItem::with_id(
         app,
         TRAY_AUTOSTART,
-        "开机自启",
+        tr("开机自启", "Start at login"),
         true,
         app.autolaunch().is_enabled().unwrap_or(false),
         None::<&str>,
     )?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", tr("退出", "Quit"), true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &reconnect, &sep, &autostart, &sep, &quit])?;
+    app.manage(TrayItems { show: show.clone(), reconnect: reconnect.clone(), quit: quit.clone() });
     app.manage(autostart);
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("缺少应用图标"))
-        .tooltip("CtrlVibe 键盘驱动")
+        .tooltip(tr("CtrlVibe 键盘驱动", "CtrlVibe keyboard driver"))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, ev| match ev.id().as_ref() {
@@ -393,6 +423,8 @@ pub fn run() {
             let dir = app.path().app_config_dir().expect("找不到配置目录");
             let core = Core::new(app.handle().clone(), store::Store::new(dir));
             app.manage(core.clone());
+            let lang = core.st.lock().unwrap().settings.ui.language;
+            i18n::set_english(lang == config::Language::En);
             build_tray(app.handle())?;
             register_hotkey(app.handle(), &core);
             tauri::async_runtime::spawn(device::run(core.clone()));

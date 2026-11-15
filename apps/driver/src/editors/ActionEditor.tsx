@@ -14,6 +14,7 @@ import {
   keyFromEvent,
 } from "../api";
 import { useApp } from "../state";
+import { tr } from "../i18n";
 
 const MODS: Mod[] = ["mod", "ctrl", "shift", "alt", "meta"];
 
@@ -74,7 +75,7 @@ export function KeyCapture({
         setListening(false);
       }}
     >
-      {listening ? "按下按键…" : comboText(allowMods ? mods : [], keyValue)}
+      {listening ? tr("按下按键…", "Press a key…") : comboText(allowMods ? mods : [], keyValue)}
     </button>
   );
 }
@@ -83,13 +84,13 @@ function ModPicker({ mods, onChange }: { mods: Mod[]; onChange: (m: Mod[]) => vo
   return (
     <div className="mods">
       {MODS.map((m) => (
-        <label key={m} className={`mod ${mods.includes(m) ? "on" : ""}`} title={m === "mod" ? "Windows 上是 Ctrl，macOS 上是 ⌘" : undefined}>
+        <label key={m} className={`mod ${mods.includes(m) ? "on" : ""}`} title={m === "mod" ? tr("Windows 上是 Ctrl，macOS 上是 ⌘", "Ctrl on Windows, ⌘ on macOS") : undefined}>
           <input
             type="checkbox"
             checked={mods.includes(m)}
             onChange={(e) => onChange(e.target.checked ? [...mods, m] : mods.filter((x) => x !== m))}
           />
-          {m === "mod" ? "主键 (Ctrl/⌘)" : onMac() ? MOD_LABEL[m].mac : MOD_LABEL[m].win}
+          {m === "mod" ? tr("主键 (Ctrl/⌘)", "Primary (Ctrl/⌘)") : onMac() ? MOD_LABEL[m].mac : MOD_LABEL[m].win}
         </label>
       ))}
     </div>
@@ -117,15 +118,15 @@ function MacroEditor({ steps, onChange }: { steps: MacroStep[]; onChange: (s: Ma
               set(i, t === "key" ? { type: "key", mods: [], key: "enter" } : t === "text" ? { type: "text", text: "" } : { type: "delay", ms: 100 });
             }}
           >
-            <option value="key">按键</option>
-            <option value="text">输入文字</option>
-            <option value="delay">等待</option>
+            <option value="key">{tr("按键", "Keys")}</option>
+            <option value="text">{tr("输入文字", "Type text")}</option>
+            <option value="delay">{tr("等待", "Wait")}</option>
           </select>
           {s.type === "key" && (
             <KeyCapture mods={s.mods} keyValue={s.key} allowMods onChange={(mods, key) => set(i, { type: "key", mods, key })} />
           )}
           {s.type === "text" && (
-            <input className="grow" value={s.text} placeholder="例如 /clear" onChange={(e) => set(i, { type: "text", text: e.target.value })} />
+            <input className="grow" value={s.text} placeholder={tr("例如 /clear", "e.g. /clear")} onChange={(e) => set(i, { type: "text", text: e.target.value })} />
           )}
           {s.type === "delay" && (
             <>
@@ -137,21 +138,21 @@ function MacroEditor({ steps, onChange }: { steps: MacroStep[]; onChange: (s: Ma
                 value={s.ms}
                 onChange={(e) => set(i, { type: "delay", ms: Math.max(10, Math.min(10000, Number(e.target.value) || 0)) })}
               />
-              <span className="muted">毫秒</span>
+              <span className="muted">{tr("毫秒", "ms")}</span>
             </>
           )}
           <span className="spacer" />
-          <button className="icon" onClick={() => move(i, -1)} title="上移">↑</button>
-          <button className="icon" onClick={() => move(i, 1)} title="下移">↓</button>
-          <button className="icon" onClick={() => onChange(steps.filter((_, j) => j !== i))} title="删除">✕</button>
+          <button className="icon" onClick={() => move(i, -1)} title={tr("上移", "Move up")}>↑</button>
+          <button className="icon" onClick={() => move(i, 1)} title={tr("下移", "Move down")}>↓</button>
+          <button className="icon" onClick={() => onChange(steps.filter((_, j) => j !== i))} title={tr("删除", "Delete")}>✕</button>
         </div>
       ))}
       <div className="row">
-        <button onClick={() => onChange([...steps, { type: "key", mods: [], key: "enter" }])}>+ 按键</button>
-        <button onClick={() => onChange([...steps, { type: "text", text: "" }])}>+ 文字</button>
-        <button onClick={() => onChange([...steps, { type: "delay", ms: 100 }])}>+ 等待</button>
+        <button onClick={() => onChange([...steps, { type: "key", mods: [], key: "enter" }])}>{tr("+ 按键", "+ Key")}</button>
+        <button onClick={() => onChange([...steps, { type: "text", text: "" }])}>{tr("+ 文字", "+ Text")}</button>
+        <button onClick={() => onChange([...steps, { type: "delay", ms: 100 }])}>{tr("+ 等待", "+ Wait")}</button>
       </div>
-      <p className="hint">文字步骤用粘贴写入，中文输入法开着也不会乱序。</p>
+      <p className="hint">{tr("文字步骤用粘贴写入，中文输入法开着也不会乱序。", "Text steps are pasted, so an active Chinese IME won't scramble them.")}</p>
     </div>
   );
 }
@@ -176,7 +177,7 @@ export function ActionEditor({
     const t = setInterval(() => setTesting((n) => Math.max(0, n - 1)), 1000);
     try {
       await api.testAction(value, 3000);
-      toast("ok", "已执行");
+      toast("ok", tr("已执行", "Done"));
     } catch (e) {
       toast("error", errText(e));
     } finally {
@@ -196,15 +197,15 @@ export function ActionEditor({
       </div>
       {value.type === "key" && (
         <div className="row">
-          <span className="label">按键</span>
+          <span className="label">{tr("按键", "Keys")}</span>
           <KeyCapture mods={[]} keyValue={value.key} allowMods={false} onChange={(_, key) => onChange({ type: "key", key })} />
-          <span className="hint">点一下，再按想要的键</span>
+          <span className="hint">{tr("点一下，再按想要的键", "Click, then press the key you want")}</span>
         </div>
       )}
       {value.type === "combo" && (
         <>
           <div className="row">
-            <span className="label">组合</span>
+            <span className="label">{tr("组合", "Shortcut")}</span>
             <KeyCapture mods={value.mods} keyValue={value.key} allowMods onChange={(mods, key) => onChange({ type: "combo", mods: mods.length ? mods : value.mods, key })} />
           </div>
           <ModPicker mods={value.mods} onChange={(mods) => onChange({ ...value, mods })} />
@@ -214,23 +215,23 @@ export function ActionEditor({
       {value.type === "launchApp" && (
         <>
           <div className="row">
-            <span className="label">应用</span>
-            <input className="grow" value={value.path} placeholder={onMac() ? "Terminal 或 /Applications/Cursor.app" : "C:\\Program Files\\…\\app.exe 或快捷方式"} onChange={(e) => onChange({ ...value, path: e.target.value })} />
+            <span className="label">{tr("应用", "App")}</span>
+            <input className="grow" value={value.path} placeholder={onMac() ? tr("Terminal 或 /Applications/Cursor.app", "Terminal or /Applications/Cursor.app") : tr("C:\\Program Files\\…\\app.exe 或快捷方式", "C:\\Program Files\\…\\app.exe or a shortcut")} onChange={(e) => onChange({ ...value, path: e.target.value })} />
             <button
               onClick={async () => {
                 const p = await open({ multiple: false, directory: false });
                 if (typeof p === "string") onChange({ ...value, path: p });
               }}
             >
-              浏览…
+              {tr("浏览…", "Browse…")}
             </button>
           </div>
           <div className="row">
-            <span className="label">参数</span>
+            <span className="label">{tr("参数", "Arguments")}</span>
             <input
               className="grow"
               value={value.args.join(" ")}
-              placeholder="可选，用空格分隔"
+              placeholder={tr("可选，用空格分隔", "Optional, space separated")}
               onChange={(e) => onChange({ ...value, args: e.target.value.split(" ").filter(Boolean) })}
             />
           </div>
@@ -238,17 +239,17 @@ export function ActionEditor({
       )}
       {value.type === "openUrl" && (
         <div className="row">
-          <span className="label">网址</span>
+          <span className="label">{tr("网址", "URL")}</span>
           <input className="grow" value={value.url} onChange={(e) => onChange({ type: "openUrl", url: e.target.value })} />
-          {!/^https?:\/\//i.test(value.url) && <span className="bad">要以 http:// 或 https:// 开头</span>}
+          {!/^https?:\/\//i.test(value.url) && <span className="bad">{tr("要以 http:// 或 https:// 开头", "Must start with http:// or https://")}</span>}
         </div>
       )}
       {value.type !== "none" && (
         <div className="row">
-          <button className="ghost" disabled={!!testing || !permOk("accessibility")} onClick={test} title={permOk("accessibility") ? "" : "辅助功能权限未开启"}>
-            {testing ? `${testing} 秒后执行，请切到目标窗口…` : "试运行"}
+          <button className="ghost" disabled={!!testing || !permOk("accessibility")} onClick={test} title={permOk("accessibility") ? "" : tr("辅助功能权限未开启", "Accessibility access is off")}>
+            {testing ? tr(`${testing} 秒后执行，请切到目标窗口…`, `Runs in ${testing} s, switch to the target window…`) : tr("试运行", "Test run")}
           </button>
-          <span className="hint">试运行直接用草稿里的设置，不需要先同步</span>
+          <span className="hint">{tr("试运行直接用草稿里的设置，不需要先同步", "Test run uses the draft settings; no sync needed")}</span>
         </div>
       )}
     </fieldset>

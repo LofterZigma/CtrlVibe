@@ -1,6 +1,6 @@
 //! 麦克风录音。cpal 的音频流不能跨线程移动，所以每次录音开一个线程持有它，停止时把采样交回来。
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use std::sync::{mpsc, Arc, Mutex};
@@ -29,7 +29,7 @@ impl Recording {
                 }
             };
             if let Err(e) = stream.play() {
-                let _ = ready_tx.send(Err(anyhow!("麦克风无法开始录音：{e}")));
+                let _ = ready_tx.send(Err(tanyhow!("麦克风无法开始录音：{e}", "Microphone cannot start recording: {e}")));
                 return;
             }
             let _ = ready_tx.send(Ok(()));
@@ -38,21 +38,21 @@ impl Recording {
             let raw = std::mem::take(&mut *samples.lock().unwrap());
             let _ = done_tx.send(Ok(to_mono_16k(&raw, channels, rate)));
         })?;
-        ready_rx.recv().map_err(|_| anyhow!("录音线程意外退出"))??;
+        ready_rx.recv().map_err(|_| tanyhow!("录音线程意外退出", "Recording thread exited unexpectedly"))??;
         Ok(Recording { stop: stop_tx, done: done_rx })
     }
 
     /// 停止录音，返回 16kHz 单声道采样
     pub fn finish(self) -> Result<Vec<f32>> {
         let _ = self.stop.send(());
-        self.done.recv().map_err(|_| anyhow!("录音线程意外退出"))?
+        self.done.recv().map_err(|_| tanyhow!("录音线程意外退出", "Recording thread exited unexpectedly"))?
     }
 }
 
 fn open(samples: Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32, u16)> {
     let host = cpal::default_host();
-    let device = host.default_input_device().ok_or_else(|| anyhow!("没有找到麦克风"))?;
-    let supported = device.default_input_config().map_err(|e| anyhow!("读不到麦克风参数：{e}"))?;
+    let device = host.default_input_device().ok_or_else(|| tanyhow!("没有找到麦克风", "No microphone found"))?;
+    let supported = device.default_input_config().map_err(|e| tanyhow!("读不到麦克风参数：{e}", "Cannot read microphone settings: {e}"))?;
     let format = supported.sample_format();
     let config: StreamConfig = supported.config();
     let rate = config.sample_rate;
@@ -90,9 +90,9 @@ fn open(samples: Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32, u16)> {
                 None,
             )
         }
-        other => return Err(anyhow!("不支持的麦克风采样格式：{other:?}")),
+        other => return Err(tanyhow!("不支持的麦克风采样格式：{other:?}", "Unsupported microphone sample format: {other:?}")),
     }
-    .map_err(|e| anyhow!("打不开麦克风：{e}"))?;
+    .map_err(|e| tanyhow!("打不开麦克风：{e}", "Cannot open the microphone: {e}"))?;
     Ok((stream, rate, channels))
 }
 

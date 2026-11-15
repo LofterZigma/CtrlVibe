@@ -1,0 +1,711 @@
+//! 驱动核心：持有键盘连接，处理键盘事件，决定屏幕和灯效该显示什么。
+//!
+//! 界面关闭（窗口隐藏）不影响这里，键盘照常可用。界面点「编辑配置」时进入 [`Control::Editing`]：
+//! 键盘事件只交给界面用来定位部件，不执行动作；退出编辑后归还给后台。
+
+use crate::actions::Input;
+use crate::config::{Action, Config, KnobRotate, Settings};
+use crate::permissions::{self, PermId};
+use crate::store::{Applied, Runtime, Store};
+use crate::voice::{Phase, Voice};
+use ckp::{Battery, DeviceMsg, HostMsg, LightCmd, LightState, Link, ScreenFrame, TaskStatus};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{mpsc, oneshot, Notify};
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Control {
+    /// 后台持有键盘，按键照常执行
+    Background,
+    /// 界面临时接管：按键只用来在界面上定位，不执行
+    Editing,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum KnobLevel {
+    Tool,
+    Model,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    pub device_id: String,
+    pub model: String,
+    pub fw: String,
+    pub hw: String,
+    pub config_rev: u32,
+    pub connected_at: String,
+}
+
+pub struct State {
+    pub draft: Config,
+    pub applied: Applied,
+    pub settings: Settings,
+    pub runtime: Runtime,
+    pub link: Option<Link>,
+    pub device: Option<DeviceInfo>,
+    pub battery: Battery,
+    pub switch_pos: u8,
+    pub knob_level: KnobLevel,
+    pub knob_touched: Instant,
+    pub control: Control,
+    pub voice: Voice,
+    /// 完成、错误这类一闪而过的灯效
+    pub flash: Option<(LightState, Instant)>,
+    pub held: HashMap<u8, Action>,
+    pub last_frame: Option<ScreenFrame>,
+    pub last_light: Option<LightCmd>,
+    pub device_rev_ok: bool,
+}
+
+impl State {
+    pub fn active_mode(&self) -> Option<&crate::config::Mode> {
+        let c = &self.applied.config;
+        c.mode(&self.runtime.active_mode).or(c.modes.first())
+    }
+    pub fn model_index(&self) -> usize {
+        let Some(m) = self.active_mode() else { return 0 };
+        self.runtime.model_idx.get(&m.id).copied().unwrap_or(0).min(m.models.len().saturating_sub(1))
+    }
+    pub fn unsynced(&self) -> usize {
+        self.draft.diff_count(&self.applied.config)
+    }
+}
+
+pub struct LinkHandle {
+    pub link: Link,
+    pub id: u64,
+    pub tx: mpsc::UnboundedSender<String>,
+    pub tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
+}
+
+pub struct Core {
+    pub app: AppHandle,
+    pub input: Input,
+    pub store: Store,
+    pub st: Mutex<State>,
+    pub conn: Mutex<Option<LinkHandle>>,
+    pub wake: Notify,
+    seq: AtomicU32,
+    pub conn_ids: AtomicU64,
+    pending: Mutex<HashMap<u32, oneshot::Sender<Result<(), String>>>>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub link: Option<Link>,
+    pub device: Option<DeviceInfo>,
+    pub battery: Battery,
+    pub switch_pos: u8,
+    pub switch_name: String,
+    pub active_mode: String,
+    pub active_model: String,
+    pub knob_level: KnobLevel,
+    pub control: Control,
+    pub voice_phase: Phase,
+    pub voice_status: TaskStatus,
+    pub voice_message: String,
+    pub rec_secs: u32,
+    pub unsynced: usize,
+    pub applied_rev: u32,
+    pub last_sync: Option<String>,
+    pub device_rev_ok: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Toast {
+    pub kind: &'static str,
+    pub text: String,
+}
+
+pub fn now_string() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+impl Core {
+    pub fn new(app: AppHandle, store: Store) -> Arc<Self> {
+        let mut draft = store.load_draft().unwrap_or_default();
+        draft.normalize();
+        let mut applied = store.load_applied().unwrap_or_else(|| Applied { config: draft.clone(), rev: 1, last_sync: None });
+        applied.config.normalize();
+        applied.rev = applied.rev.max(1);
+        let mut settings = store.load_settings().unwrap_or_default();
+        settings.normalize();
+        let runtime = store.load_runtime().unwrap_or_default();
+        store.save_draft(&draft);
+        store.save_applied(&applied);
+        let st = State {
+            draft,
+            applied,
+            settings,
+            runtime,
+            link: None,
+            device: None,
+            battery: Battery::default(),
+            switch_pos: 1,
+            knob_level: KnobLevel::Tool,
+            knob_touched: Instant::now(),
+            control: Control::Background,
+            voice: Voice::default(),
+            flash: None,
+            held: HashMap::new(),
+            last_frame: None,
+            last_light: None,
+            device_rev_ok: false,
+        };
+        Arc::new(Core {
+            app,
+            input: Input::start(),
+            store,
+            st: Mutex::new(st),
+            conn: Mutex::new(None),
+            wake: Notify::new(),
+            seq: AtomicU32::new(1),
+            conn_ids: AtomicU64::new(1),
+            pending: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub fn next_seq(&self) -> u32 {
+        self.seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    // ———————————————————— 发给键盘 ————————————————————
+
+    pub fn send(&self, msg: &HostMsg) -> bool {
+        let line = ckp::encode(msg);
+        match self.conn.lock().unwrap().as_ref() {
+            Some(h) => h.tx.send(line).is_ok(),
+            None => false,
+        }
+    }
+
+    /// 发一条要等应答的报文
+    pub async fn request(&self, seq: u32, msg: HostMsg, timeout: Duration) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(seq, tx);
+        if !self.send(&msg) {
+            self.pending.lock().unwrap().remove(&seq);
+            return Err("键盘未连接".into());
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(r)) => r,
+            _ => {
+                self.pending.lock().unwrap().remove(&seq);
+                Err("键盘没有应答".into())
+            }
+        }
+    }
+
+    // ———————————————————— 发给界面 ————————————————————
+
+    pub fn toast(&self, kind: &'static str, text: impl Into<String>) {
+        let _ = self.app.emit("core://toast", Toast { kind, text: text.into() });
+    }
+
+    pub fn view(&self) -> View {
+        let st = self.st.lock().unwrap();
+        let mode = st.active_mode();
+        View {
+            link: st.link,
+            device: st.device.clone(),
+            battery: st.battery,
+            switch_pos: st.switch_pos,
+            switch_name: mode.and_then(|m| m.switch.get(st.switch_pos as usize)).map(|s| s.name.clone()).unwrap_or_default(),
+            active_mode: mode.map(|m| m.id.clone()).unwrap_or_default(),
+            active_model: mode.and_then(|m| m.models.get(st.model_index())).map(|m| m.name.clone()).unwrap_or_default(),
+            knob_level: st.knob_level,
+            control: st.control,
+            voice_phase: st.voice.phase,
+            voice_status: st.voice.status,
+            voice_message: st.voice.message.clone(),
+            rec_secs: st.voice.rec_secs(),
+            unsynced: st.unsynced(),
+            applied_rev: st.applied.rev,
+            last_sync: st.applied.last_sync.clone(),
+            device_rev_ok: st.device_rev_ok,
+        }
+    }
+
+    pub fn emit_state(&self) {
+        let _ = self.app.emit("core://state", self.view());
+    }
+
+    // ———————————————————— 屏幕与灯效 ————————————————————
+
+    fn compose(st: &State) -> (Option<ScreenFrame>, Option<LightCmd>) {
+        let Some(link) = st.link else { return (None, None) };
+        let cfg = &st.applied.config;
+        let mode = st.active_mode();
+        let pos = mode.and_then(|m| m.switch.get(st.switch_pos as usize));
+        let time = if cfg.screen.clock24h {
+            chrono::Local::now().format("%H:%M").to_string()
+        } else {
+            chrono::Local::now().format("%I:%M %p").to_string()
+        };
+        let editing = st.control == Control::Editing;
+        let frame = ScreenFrame {
+            top: ckp::ScreenTop { link: Some(link), battery: st.battery.level, charging: st.battery.charging, time },
+            mid: ckp::ScreenMid {
+                tool: mode.map(|m| m.name.clone()).unwrap_or_default(),
+                model: mode.and_then(|m| m.models.get(st.model_index())).map(|m| m.name.clone()).unwrap_or_default(),
+                perm: pos.map(|p| p.name.clone()).unwrap_or_default(),
+                perm_color: pos.map(|p| p.color.clone()).unwrap_or_default(),
+                model_select: st.knob_level == KnobLevel::Model,
+            },
+            bottom: ckp::ScreenBottom {
+                rec: if st.voice.phase == Phase::Recording { ckp::RecState::Recording } else { ckp::RecState::Idle },
+                rec_secs: st.voice.rec_secs(),
+                status: st.voice.status,
+                message: if editing && st.voice.status == TaskStatus::Idle {
+                    "界面编辑中 · 按键不执行".into()
+                } else {
+                    st.voice.message.clone()
+                },
+            },
+            brightness: cfg.screen.brightness,
+        };
+
+        let lights = &cfg.lights;
+        let now = Instant::now();
+        let flash = st.flash.filter(|(s, at)| {
+            let keep = if *s == LightState::Error { 3 } else { 2 };
+            now.duration_since(*at) < Duration::from_secs(keep)
+        });
+        let low = !st.battery.charging && st.battery.level <= lights.low_battery_at;
+        let state = match st.voice.phase {
+            Phase::Recording => LightState::Recording,
+            Phase::Processing => LightState::Processing,
+            Phase::Idle => match flash {
+                Some((s, _)) => s,
+                None if low => LightState::LowBattery,
+                None => LightState::Idle,
+            },
+        };
+        let style = lights.style(state);
+        let color = if state == LightState::Idle && lights.idle_uses_switch_color {
+            pos.map(|p| p.color.clone()).unwrap_or_else(|| style.color.clone())
+        } else {
+            style.color.clone()
+        };
+        let light = LightCmd { state, color, effect: style.effect, brightness: lights.brightness };
+        (Some(frame), Some(light))
+    }
+
+    /// 状态有变化后调用：内容和上次不同才下发
+    pub fn refresh(&self) {
+        self.refresh_inner(false)
+    }
+
+    pub fn refresh_force(&self) {
+        self.refresh_inner(true)
+    }
+
+    fn refresh_inner(&self, force: bool) {
+        let (frame, light, frame_changed, light_changed) = {
+            let mut st = self.st.lock().unwrap();
+            st.voice.expire();
+            if st.knob_level == KnobLevel::Model && st.knob_touched.elapsed() > Duration::from_secs(10) {
+                st.knob_level = KnobLevel::Tool;
+            }
+            let (frame, light) = Self::compose(&st);
+            let fc = force || frame != st.last_frame;
+            let lc = force || light != st.last_light;
+            st.last_frame = frame.clone();
+            st.last_light = light.clone();
+            (frame, light, fc, lc)
+        };
+        if frame_changed {
+            if let Some(f) = &frame {
+                self.send(&HostMsg::Screen { seq: self.next_seq(), frame: f.clone() });
+            }
+            let _ = self.app.emit("core://screen", frame);
+        }
+        if light_changed {
+            if let Some(l) = &light {
+                self.send(&HostMsg::Light { seq: self.next_seq(), light: l.clone() });
+            }
+            let _ = self.app.emit("core://light", light);
+        }
+        if frame_changed || light_changed {
+            self.emit_state();
+        }
+    }
+
+    /// 动作执行出错：屏幕底部提示、灯闪红
+    pub fn action_error(&self, msg: String) {
+        log::warn!("{msg}");
+        {
+            let mut st = self.st.lock().unwrap();
+            st.voice.set_status(TaskStatus::Error, msg.clone(), 4);
+            st.flash = Some((LightState::Error, Instant::now()));
+        }
+        self.toast("error", msg);
+        self.refresh();
+    }
+
+    // ———————————————————— 连接 ————————————————————
+
+    pub fn link_up(self: &Arc<Self>, handle: LinkHandle) {
+        let old = self.conn.lock().unwrap().replace(handle);
+        if let Some(old) = old {
+            for t in old.tasks {
+                t.abort();
+            }
+        }
+        self.send(&HostMsg::Hello { proto: ckp::PROTO_VERSION, host: host_name() });
+    }
+
+    /// 某条连接断了。id 对不上说明已经换成别的连接，不处理
+    pub fn link_down(&self, id: u64) {
+        let was = {
+            let mut c = self.conn.lock().unwrap();
+            match c.as_ref() {
+                Some(h) if h.id == id => c.take(),
+                _ => None,
+            }
+        };
+        let Some(h) = was else { return };
+        for t in h.tasks {
+            t.abort();
+        }
+        let released: Vec<Action> = {
+            let mut st = self.st.lock().unwrap();
+            st.link = None;
+            st.device_rev_ok = false;
+            st.knob_level = KnobLevel::Tool;
+            st.held.drain().map(|(_, a)| a).collect()
+        };
+        // 断线时还按着的键要松开，免得卡住
+        for a in released {
+            self.input.action_up(&a);
+        }
+        self.toast("warn", format!("键盘已断开（{}）", h.link.label()));
+        self.refresh();
+        self.emit_state();
+        self.wake.notify_one();
+    }
+
+    pub fn current_link(&self) -> Option<Link> {
+        self.conn.lock().unwrap().as_ref().map(|h| h.link)
+    }
+
+    pub fn disconnect(&self) {
+        let id = self.conn.lock().unwrap().as_ref().map(|h| h.id);
+        if let Some(id) = id {
+            self.link_down(id);
+        }
+    }
+
+    // ———————————————————— 键盘事件 ————————————————————
+
+    pub fn on_device(self: &Arc<Self>, link: Link, msg: DeviceMsg) {
+        match msg {
+            DeviceMsg::Hello { device_id, model, fw, hw, battery, switch_pos, config_rev, .. } => {
+                let need_write = {
+                    let mut st = self.st.lock().unwrap();
+                    st.link = Some(link);
+                    st.battery = battery;
+                    st.switch_pos = switch_pos.min(2);
+                    st.device = Some(DeviceInfo { device_id, model: model.clone(), fw, hw, config_rev, connected_at: now_string() });
+                    st.device_rev_ok = config_rev == st.applied.rev;
+                    !st.device_rev_ok
+                };
+                self.toast("ok", format!("{model} 已通过{}连接", link.label()));
+                if need_write {
+                    // 键盘里存的配置不是当前生效的那份（新键盘或换了电脑），把生效的配置写回去
+                    let me = self.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = me.write_applied().await;
+                    });
+                }
+                self.refresh_force();
+                self.emit_state();
+            }
+            DeviceMsg::Ack { seq, ok, error } => {
+                if let Some(tx) = self.pending.lock().unwrap().remove(&seq) {
+                    let _ = tx.send(if ok { Ok(()) } else { Err(error.unwrap_or_else(|| "键盘拒绝".into())) });
+                }
+            }
+            DeviceMsg::Pong { .. } => {}
+            DeviceMsg::Battery { level, charging } => {
+                self.st.lock().unwrap().battery = Battery { level: level.min(100), charging };
+                self.refresh();
+                self.emit_state();
+            }
+            input => self.on_input(input),
+        }
+    }
+
+    fn on_input(self: &Arc<Self>, ev: DeviceMsg) {
+        let _ = self.app.emit("core://input", &ev);
+        let editing = self.st.lock().unwrap().control == Control::Editing;
+        match ev {
+            DeviceMsg::Switch { pos } => {
+                let actions = {
+                    let mut st = self.st.lock().unwrap();
+                    st.switch_pos = pos.min(2);
+                    st.active_mode().and_then(|m| m.switch.get(pos as usize)).map(|p| p.actions.clone()).unwrap_or_default()
+                };
+                if !editing && self.can_inject() {
+                    let me = self.clone();
+                    tauri::async_runtime::spawn(async move {
+                        for a in actions {
+                            if let Err(e) = me.input.action_tap(&a) {
+                                me.action_error(format!("拨杆动作失败：{e}"));
+                            }
+                            tokio::time::sleep(Duration::from_millis(80)).await;
+                        }
+                    });
+                }
+                self.refresh();
+            }
+            _ if editing => {}
+            DeviceMsg::Key { id, down } => self.on_key(id, down),
+            DeviceMsg::Record { down } => crate::voice::on_record(self.clone(), down),
+            DeviceMsg::Knob { delta } => self.on_knob(delta),
+            DeviceMsg::KnobPress { down } => {
+                if down {
+                    self.on_knob_press();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 模拟按键、写入文字需要的权限（macOS 辅助功能）
+    pub fn can_inject(&self) -> bool {
+        if permissions::check(PermId::Accessibility).usable() {
+            true
+        } else {
+            self.action_error("没有辅助功能权限，按键映射和文字写入不可用".into());
+            false
+        }
+    }
+
+    fn on_key(self: &Arc<Self>, id: u8, down: bool) {
+        if down {
+            let action = {
+                let st = self.st.lock().unwrap();
+                st.active_mode().and_then(|m| m.keys.get(id as usize)).map(|k| k.action.clone())
+            };
+            let Some(action) = action else { return };
+            if action == Action::None {
+                return;
+            }
+            if !self.can_inject() {
+                return;
+            }
+            match self.input.action_down(&action) {
+                Ok(()) => {
+                    self.st.lock().unwrap().held.insert(id, action);
+                }
+                Err(e) => self.action_error(format!("K{}：{e}", id + 1)),
+            }
+        } else if let Some(a) = self.st.lock().unwrap().held.remove(&id) {
+            self.input.action_up(&a);
+        }
+    }
+
+    fn on_knob(self: &Arc<Self>, delta: i8) {
+        if delta == 0 {
+            return;
+        }
+        let knob = self.st.lock().unwrap().applied.config.knob.clone();
+        if knob.rotate == KnobRotate::Custom {
+            let a = if delta > 0 { &knob.cw } else { &knob.ccw };
+            if *a != Action::None && self.can_inject() {
+                for _ in 0..delta.unsigned_abs().min(10) {
+                    if let Err(e) = self.input.action_tap(a) {
+                        self.action_error(format!("旋钮：{e}"));
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+        let run: Option<Action>;
+        {
+            let mut st = self.st.lock().unwrap();
+            st.knob_touched = Instant::now();
+            match st.knob_level {
+                KnobLevel::Tool => {
+                    let modes = &st.applied.config.modes;
+                    if modes.is_empty() {
+                        return;
+                    }
+                    let cur = modes.iter().position(|m| m.id == st.runtime.active_mode).unwrap_or(0);
+                    let next = (cur as i64 + delta as i64).rem_euclid(modes.len() as i64) as usize;
+                    let m = &modes[next];
+                    run = Some(m.on_activate.clone());
+                    st.runtime.active_mode = m.id.clone();
+                }
+                KnobLevel::Model => {
+                    let Some(m) = st.active_mode().cloned() else { return };
+                    if m.models.is_empty() {
+                        return;
+                    }
+                    let cur = st.model_index();
+                    let next = (cur as i64 + delta as i64).rem_euclid(m.models.len() as i64) as usize;
+                    run = Some(m.models[next].action.clone());
+                    st.runtime.model_idx.insert(m.id.clone(), next);
+                }
+            }
+            self.store.save_runtime(&st.runtime);
+        }
+        if let Some(a) = run.filter(|a| *a != Action::None) {
+            if self.can_inject() {
+                if let Err(e) = self.input.action_tap(&a) {
+                    self.action_error(format!("旋钮：{e}"));
+                }
+            }
+        }
+        self.refresh();
+        self.emit_state();
+    }
+
+    fn on_knob_press(self: &Arc<Self>) {
+        let knob = self.st.lock().unwrap().applied.config.knob.clone();
+        if knob.press != Action::None {
+            if self.can_inject() {
+                if let Err(e) = self.input.action_tap(&knob.press) {
+                    self.action_error(format!("旋钮按下：{e}"));
+                }
+            }
+            return;
+        }
+        if knob.rotate == KnobRotate::AiTool {
+            let mut st = self.st.lock().unwrap();
+            st.knob_level = if st.knob_level == KnobLevel::Tool { KnobLevel::Model } else { KnobLevel::Tool };
+            st.knob_touched = Instant::now();
+        }
+        self.refresh();
+        self.emit_state();
+    }
+
+    // ———————————————————— 配置 ————————————————————
+
+    /// 把当前生效的配置写进键盘
+    pub async fn write_applied(&self) -> Result<(), String> {
+        let (rev, profile) = {
+            let st = self.st.lock().unwrap();
+            (st.applied.rev, st.applied.config.device_profile(&st.runtime.active_mode))
+        };
+        let seq = self.next_seq();
+        let r = self.request(seq, HostMsg::Config { seq, rev, profile }, Duration::from_secs(4)).await;
+        {
+            let mut st = self.st.lock().unwrap();
+            st.device_rev_ok = r.is_ok();
+            if r.is_ok() {
+                if let Some(d) = st.device.as_mut() {
+                    d.config_rev = rev;
+                }
+            }
+        }
+        self.emit_state();
+        r
+    }
+
+    /// 同步：草稿生效并写进键盘
+    pub async fn sync(&self) -> Result<(), String> {
+        if self.current_link().is_none() {
+            return Err("键盘未连接，连上后再同步".into());
+        }
+        let previous = {
+            let mut st = self.st.lock().unwrap();
+            let prev = st.applied.clone();
+            st.applied.config = st.draft.clone();
+            st.applied.rev += 1;
+            st.applied.last_sync = Some(now_string());
+            prev
+        };
+        match self.write_applied().await {
+            Ok(()) => {
+                let st = self.st.lock().unwrap();
+                self.store.save_applied(&st.applied);
+                drop(st);
+                self.refresh_force();
+                self.emit_state();
+                Ok(())
+            }
+            Err(e) => {
+                self.st.lock().unwrap().applied = previous;
+                self.emit_state();
+                Err(format!("同步失败：{e}"))
+            }
+        }
+    }
+
+    pub fn set_draft(&self, mut c: Config) -> usize {
+        c.normalize();
+        let mut st = self.st.lock().unwrap();
+        self.store.save_draft(&c);
+        st.draft = c;
+        let n = st.unsynced();
+        drop(st);
+        self.emit_state();
+        n
+    }
+
+    pub fn set_active_mode(self: &Arc<Self>, id: &str) {
+        let run = {
+            let mut st = self.st.lock().unwrap();
+            let Some(m) = st.applied.config.mode(id) else { return };
+            let a = m.on_activate.clone();
+            st.runtime.active_mode = id.to_string();
+            st.knob_level = KnobLevel::Tool;
+            self.store.save_runtime(&st.runtime);
+            a
+        };
+        if run != Action::None && self.st.lock().unwrap().control == Control::Background && self.can_inject() {
+            let _ = self.input.action_tap(&run);
+        }
+        self.refresh();
+        self.emit_state();
+    }
+
+    pub fn set_control(&self, c: Control) {
+        let released: Vec<Action> = {
+            let mut st = self.st.lock().unwrap();
+            if st.control == c {
+                return;
+            }
+            st.control = c;
+            st.held.drain().map(|(_, a)| a).collect()
+        };
+        for a in released {
+            self.input.action_up(&a);
+        }
+        self.refresh();
+        self.emit_state();
+    }
+}
+
+fn host_name() -> String {
+    let os = if cfg!(target_os = "macos") { "macOS" } else if cfg!(windows) { "Windows" } else { "Linux" };
+    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
+    if name.is_empty() {
+        format!("CtrlVibe 驱动 · {os}")
+    } else {
+        format!("CtrlVibe 驱动 · {name} · {os}")
+    }
+}
+
+/// 每秒刷新一次：时钟、录音计时、一闪而过的灯效到期
+pub async fn ticker(core: Arc<Core>) {
+    let mut t = tokio::time::interval(Duration::from_millis(500));
+    loop {
+        t.tick().await;
+        crate::voice::check_timeout(&core);
+        core.refresh();
+    }
+}

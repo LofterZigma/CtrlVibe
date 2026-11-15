@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/ckp", "apps/driver/src-tauri", "apps/simulator/src-tauri"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "process", "fs"] }
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+log = "0.4"
+ckp = { path = "crates/ckp" }
+
+[profile.dev]
+# 依赖库按优化编译，调试本体时仍然快
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

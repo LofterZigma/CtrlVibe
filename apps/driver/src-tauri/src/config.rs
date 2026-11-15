@@ -1,0 +1,664 @@
+//! 配置模型。
+//!
+//! 分两类：
+//! - [`Config`]：键盘配置（九个键、旋钮、拨杆、灯条、屏幕、模式）。改动先存本地草稿，点「同步」才生效并写进键盘。
+//! - [`Settings`]：软件设置（语音来源、云整理、开机自启）。只影响电脑这边，改了立即生效。
+
+use serde::{Deserialize, Serialize};
+
+pub const CONFIG_VERSION: u32 = 4;
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum Mod {
+    Ctrl,
+    Shift,
+    Alt,
+    /// Windows 键 / ⌘
+    Meta,
+    /// 跨平台主修饰键：Windows 上是 Ctrl，macOS 上是 ⌘
+    Mod,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum MacroStep {
+    Key {
+        #[serde(default)]
+        mods: Vec<Mod>,
+        key: String,
+    },
+    /// 用粘贴的方式输入一段文字（中文输入法组词时逐字打会乱序）
+    Text { text: String },
+    Delay { ms: u32 },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Action {
+    #[default]
+    None,
+    /// 单键
+    Key { key: String },
+    /// 组合键
+    Combo { mods: Vec<Mod>, key: String },
+    /// 宏：按顺序执行的一串按键、文字和等待
+    Macro { steps: Vec<MacroStep> },
+    /// 启动应用
+    LaunchApp {
+        path: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    /// 打开网址
+    OpenUrl { url: String },
+}
+
+impl Action {
+    pub fn key(key: &str) -> Self {
+        Action::Key { key: key.into() }
+    }
+    pub fn combo(mods: &[Mod], key: &str) -> Self {
+        Action::Combo { mods: mods.to_vec(), key: key.into() }
+    }
+    pub fn command(text: &str) -> Self {
+        Action::Macro {
+            steps: vec![
+                MacroStep::Text { text: text.into() },
+                MacroStep::Delay { ms: 60 },
+                MacroStep::Key { mods: vec![], key: "enter".into() },
+            ],
+        }
+    }
+    pub fn url(url: &str) -> Self {
+        Action::OpenUrl { url: url.into() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyBinding {
+    pub label: String,
+    pub action: Action,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelEntry {
+    pub name: String,
+    /// 切到这个模型时执行的动作（例如在 Claude Code 里输入 /model opus）
+    #[serde(default)]
+    pub action: Action,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchPosition {
+    /// 档位含义，例如「只读」「询问」「自动」
+    pub name: String,
+    /// 灯条在空闲时的颜色
+    pub color: String,
+    /// 拨到这一档时依次执行
+    #[serde(default)]
+    pub actions: Vec<Action>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceRoute {
+    /// 写到当前光标处
+    #[default]
+    Paste,
+    /// 写到光标处后按回车发送
+    PasteEnter,
+    /// 只放进剪贴板
+    Clipboard,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Mode {
+    pub id: String,
+    pub name: String,
+    pub keys: Vec<KeyBinding>,
+    pub models: Vec<ModelEntry>,
+    pub switch: Vec<SwitchPosition>,
+    /// 语音键的走向
+    #[serde(default)]
+    pub voice_route: VoiceRoute,
+    /// 切换到这个模式时执行（可选）
+    #[serde(default)]
+    pub on_activate: Action,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum KnobRotate {
+    /// 默认：转动切换 AI 工具，进入工具后切换模型
+    #[default]
+    AiTool,
+    Custom,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct KnobConfig {
+    pub rotate: KnobRotate,
+    /// rotate 为 custom 时使用
+    #[serde(default)]
+    pub cw: Action,
+    #[serde(default)]
+    pub ccw: Action,
+    #[serde(default)]
+    pub press: Action,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LightStyle {
+    pub color: String,
+    pub effect: ckp::LightEffect,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LightsConfig {
+    pub brightness: u8,
+    /// 空闲时用当前拨杆档位的颜色
+    pub idle_uses_switch_color: bool,
+    /// 电量低于等于这个值（且没在充电）时进入低电状态
+    pub low_battery_at: u8,
+    pub idle: LightStyle,
+    pub processing: LightStyle,
+    pub done: LightStyle,
+    pub error: LightStyle,
+    pub recording: LightStyle,
+    pub low_battery: LightStyle,
+}
+
+impl LightsConfig {
+    pub fn style(&self, state: ckp::LightState) -> &LightStyle {
+        use ckp::LightState::*;
+        match state {
+            Idle => &self.idle,
+            Processing => &self.processing,
+            Done => &self.done,
+            Error => &self.error,
+            Recording => &self.recording,
+            LowBattery => &self.low_battery,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenConfig {
+    pub brightness: u8,
+    pub clock24h: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    pub version: u32,
+    pub modes: Vec<Mode>,
+    pub knob: KnobConfig,
+    pub lights: LightsConfig,
+    pub screen: ScreenConfig,
+}
+
+// ———————————————————————— 预设 ————————————————————————
+
+fn kb(label: &str, action: Action) -> KeyBinding {
+    KeyBinding { label: label.into(), action }
+}
+
+fn model(name: &str, action: Action) -> ModelEntry {
+    ModelEntry { name: name.into(), action }
+}
+
+fn pos(name: &str, color: &str, actions: Vec<Action>) -> SwitchPosition {
+    SwitchPosition { name: name.into(), color: color.into(), actions }
+}
+
+pub const COLOR_SAFE: &str = "#38bdf8";
+pub const COLOR_ASK: &str = "#fbbf24";
+pub const COLOR_AUTO: &str = "#f43f5e";
+
+fn claude_code() -> Mode {
+    Mode {
+        id: "claude-code".into(),
+        name: "Claude Code".into(),
+        keys: vec![
+            kb("允许", Action::key("1")),
+            kb("总是允许", Action::key("2")),
+            kb("拒绝", Action::key("esc")),
+            kb("中断", Action::key("esc")),
+            kb("清空上下文", Action::command("/clear")),
+            kb("压缩上下文", Action::command("/compact")),
+            kb("切换权限模式", Action::combo(&[Mod::Shift], "tab")),
+            kb("回退", Action::Macro {
+                steps: vec![
+                    MacroStep::Key { mods: vec![], key: "esc".into() },
+                    MacroStep::Delay { ms: 80 },
+                    MacroStep::Key { mods: vec![], key: "esc".into() },
+                ],
+            }),
+            kb("文档", Action::url("https://docs.claude.com/en/docs/claude-code/overview")),
+        ],
+        models: vec![
+            model("Opus", Action::command("/model opus")),
+            model("Sonnet", Action::command("/model sonnet")),
+            model("Haiku", Action::command("/model haiku")),
+        ],
+        switch: vec![
+            pos("只读", COLOR_SAFE, vec![]),
+            pos("询问", COLOR_ASK, vec![]),
+            pos("自动", COLOR_AUTO, vec![]),
+        ],
+        voice_route: VoiceRoute::Paste,
+        on_activate: Action::None,
+    }
+}
+
+fn cursor() -> Mode {
+    Mode {
+        id: "cursor".into(),
+        name: "Cursor".into(),
+        keys: vec![
+            kb("接受", Action::combo(&[Mod::Mod], "enter")),
+            kb("拒绝", Action::combo(&[Mod::Mod], "backspace")),
+            kb("停止", Action::combo(&[Mod::Mod, Mod::Shift], "backspace")),
+            kb("对话", Action::combo(&[Mod::Mod], "l")),
+            kb("Agent", Action::combo(&[Mod::Mod], "i")),
+            kb("行内编辑", Action::combo(&[Mod::Mod], "k")),
+            kb("命令面板", Action::combo(&[Mod::Mod, Mod::Shift], "p")),
+            kb("终端", Action::combo(&[Mod::Ctrl], "`")),
+            kb("文档", Action::url("https://docs.cursor.com")),
+        ],
+        models: vec![
+            model("Auto", Action::None),
+            model("Claude Sonnet", Action::None),
+            model("GPT-5", Action::None),
+        ],
+        switch: vec![
+            pos("只读", COLOR_SAFE, vec![]),
+            pos("询问", COLOR_ASK, vec![]),
+            pos("自动", COLOR_AUTO, vec![]),
+        ],
+        voice_route: VoiceRoute::Paste,
+        on_activate: Action::None,
+    }
+}
+
+fn codex() -> Mode {
+    Mode {
+        id: "codex".into(),
+        name: "Codex".into(),
+        keys: vec![
+            kb("允许", Action::key("y")),
+            kb("本会话允许", Action::key("a")),
+            kb("拒绝", Action::key("n")),
+            kb("中断", Action::key("esc")),
+            kb("新会话", Action::command("/new")),
+            kb("压缩", Action::command("/compact")),
+            kb("审批设置", Action::command("/approvals")),
+            kb("查看改动", Action::command("/diff")),
+            kb("项目主页", Action::url("https://github.com/openai/codex")),
+        ],
+        models: vec![
+            model("gpt-5-codex", Action::None),
+            model("gpt-5", Action::None),
+        ],
+        switch: vec![
+            pos("只读", COLOR_SAFE, vec![]),
+            pos("询问", COLOR_ASK, vec![]),
+            pos("自动", COLOR_AUTO, vec![]),
+        ],
+        voice_route: VoiceRoute::PasteEnter,
+        on_activate: Action::None,
+    }
+}
+
+fn style(color: &str, effect: ckp::LightEffect) -> LightStyle {
+    LightStyle { color: color.into(), effect }
+}
+
+impl Default for LightsConfig {
+    fn default() -> Self {
+        use ckp::LightEffect::*;
+        LightsConfig {
+            brightness: 70,
+            idle_uses_switch_color: true,
+            low_battery_at: 15,
+            idle: style("#94a3b8", Solid),
+            processing: style("#a855f7", Flow),
+            done: style("#22c55e", Solid),
+            error: style("#ef4444", Blink),
+            recording: style("#ef4444", Breath),
+            low_battery: style("#f97316", Blink),
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            version: CONFIG_VERSION,
+            modes: vec![claude_code(), cursor(), codex()],
+            knob: KnobConfig::default(),
+            lights: LightsConfig::default(),
+            screen: ScreenConfig { brightness: 80, clock24h: true },
+        }
+    }
+}
+
+impl Config {
+    /// 读进来的配置可能缺项或越界，统一修整成能用的样子
+    pub fn normalize(&mut self) {
+        self.version = CONFIG_VERSION;
+        if self.modes.is_empty() {
+            self.modes = Config::default().modes;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (i, m) in self.modes.iter_mut().enumerate() {
+            if m.id.trim().is_empty() || !seen.insert(m.id.clone()) {
+                m.id = format!("mode-{}", i + 1);
+                seen.insert(m.id.clone());
+            }
+            m.keys.resize_with(ckp::KEY_COUNT, KeyBinding::default);
+            m.keys.truncate(ckp::KEY_COUNT);
+            let defaults = [COLOR_SAFE, COLOR_ASK, COLOR_AUTO];
+            while m.switch.len() < ckp::SWITCH_POSITIONS {
+                let n = m.switch.len();
+                m.switch.push(pos(&format!("档 {}", n + 1), defaults[n], vec![]));
+            }
+            m.switch.truncate(ckp::SWITCH_POSITIONS);
+            if m.models.is_empty() {
+                m.models.push(model("默认", Action::None));
+            }
+        }
+        self.lights.brightness = self.lights.brightness.min(100);
+        self.lights.low_battery_at = self.lights.low_battery_at.min(100);
+        self.screen.brightness = self.screen.brightness.clamp(5, 100);
+    }
+
+    pub fn mode(&self, id: &str) -> Option<&Mode> {
+        self.modes.iter().find(|m| m.id == id)
+    }
+
+    /// 写进键盘的配置摘要
+    pub fn device_profile(&self, active_mode: &str) -> ckp::DeviceProfile {
+        ckp::DeviceProfile {
+            active_mode: self.mode(active_mode).map(|m| m.name.clone()).unwrap_or_default(),
+            modes: self
+                .modes
+                .iter()
+                .map(|m| ckp::ProfileMode {
+                    name: m.name.clone(),
+                    key_labels: m.keys.iter().map(|k| k.label.clone()).collect(),
+                    switch_names: m.switch.iter().map(|s| s.name.clone()).collect(),
+                    switch_colors: m.switch.iter().map(|s| s.color.clone()).collect(),
+                })
+                .collect(),
+            light_brightness: self.lights.brightness,
+            screen_brightness: self.screen.brightness,
+        }
+    }
+
+    /// 和另一份配置相比有几处改动。一个按键、一个拨杆档位、一种灯效各算一处
+    pub fn diff_count(&self, other: &Config) -> usize {
+        let mut n = 0;
+        for m in &self.modes {
+            match other.mode(&m.id) {
+                None => n += 1,
+                Some(o) => {
+                    n += (m.name != o.name) as usize;
+                    n += m.keys.iter().zip(&o.keys).filter(|(a, b)| a != b).count();
+                    n += m.keys.len().abs_diff(o.keys.len());
+                    n += (m.models != o.models) as usize;
+                    n += m.switch.iter().zip(&o.switch).filter(|(a, b)| a != b).count();
+                    n += (m.voice_route != o.voice_route) as usize;
+                    n += (m.on_activate != o.on_activate) as usize;
+                }
+            }
+        }
+        n += other.modes.iter().filter(|o| self.mode(&o.id).is_none()).count();
+        let order_self: Vec<_> = self.modes.iter().map(|m| &m.id).collect();
+        let order_other: Vec<_> = other.modes.iter().map(|m| &m.id).collect();
+        if order_self.len() == order_other.len() && order_self != order_other {
+            n += 1;
+        }
+        n += (self.knob != other.knob) as usize;
+        for s in ckp::LightState::ALL {
+            n += (self.lights.style(s) != other.lights.style(s)) as usize;
+        }
+        n += (self.lights.brightness != other.lights.brightness) as usize;
+        n += (self.lights.idle_uses_switch_color != other.lights.idle_uses_switch_color) as usize;
+        n += (self.lights.low_battery_at != other.lights.low_battery_at) as usize;
+        n += (self.screen != other.screen) as usize;
+        n
+    }
+
+    /// 所有会启动程序或打开网址的动作，导入时给用户过目
+    pub fn external_actions(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut visit = |where_: String, a: &Action| match a {
+            Action::LaunchApp { path, args } => {
+                out.push(format!("{where_}：启动 {path} {}", args.join(" ")).trim_end().to_string())
+            }
+            Action::OpenUrl { url } => out.push(format!("{where_}：打开 {url}")),
+            _ => {}
+        };
+        for m in &self.modes {
+            for (i, k) in m.keys.iter().enumerate() {
+                visit(format!("{} · K{}", m.name, i + 1), &k.action);
+            }
+            for md in &m.models {
+                visit(format!("{} · 模型 {}", m.name, md.name), &md.action);
+            }
+            for (i, p) in m.switch.iter().enumerate() {
+                for a in &p.actions {
+                    visit(format!("{} · 拨杆 {}", m.name, i + 1), a);
+                }
+            }
+            visit(format!("{} · 切换时", m.name), &m.on_activate);
+        }
+        visit("旋钮 顺时针".into(), &self.knob.cw);
+        visit("旋钮 逆时针".into(), &self.knob.ccw);
+        visit("旋钮 按下".into(), &self.knob.press);
+        out
+    }
+}
+
+// ———————————————————————— 软件设置 ————————————————————————
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceSource {
+    /// 免费输入法（微信输入法、豆包输入法）：用户先用输入法说出文字，选中后按快捷键整理替换
+    Ime,
+    /// 内部语音转化（基于 SpeakMore）：本软件录音并转写
+    #[default]
+    Internal,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ImeApp {
+    #[default]
+    Wechat,
+    Doubao,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceMethod {
+    /// 录音直接发给能收音频的模型，一步出成品
+    #[default]
+    Native,
+    /// 先转成文字，再交给文字模型整理
+    Hybrid,
+    /// 本机模型离线转写，不上传
+    Offline,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NativeProvider {
+    #[default]
+    Gemini,
+    /// OpenAI 兼容接口里能收音频的模型（OpenAI gpt-4o-audio、通义千问 Omni 等）
+    OpenaiAudio,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeSettings {
+    pub provider: NativeProvider,
+    pub base_url: String,
+    pub model: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrSettings {
+    /// OpenAI 兼容的 /audio/transcriptions 接口
+    pub base_url: String,
+    pub model: String,
+    pub language: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OfflineSettings {
+    /// whisper.cpp 的命令行程序（whisper-cli）
+    pub exe_path: String,
+    /// ggml 模型文件
+    pub model_path: String,
+    pub language: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImeSettings {
+    pub app: ImeApp,
+    /// 「整理选中文字」的全局快捷键
+    pub hotkey: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSettings {
+    pub source: VoiceSource,
+    pub ime: ImeSettings,
+    pub method: VoiceMethod,
+    pub native: NativeSettings,
+    pub asr: AsrSettings,
+    pub offline: OfflineSettings,
+    /// 按住超过这么久再松开算「按住说话」，否则算「按一下开始、再按一下结束」
+    pub hold_ms: u32,
+    pub max_secs: u32,
+}
+
+/// 云整理：把转写原文交给文字模型去掉语气词、处理改口、分条、补标点
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PolishSettings {
+    pub enabled: bool,
+    pub vendor: String,
+    pub base_url: String,
+    pub model: String,
+    /// 账号（密钥）最近一次验证通过的时间
+    #[serde(default)]
+    pub verified_at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub onboarded: bool,
+    pub autostart: bool,
+    pub voice: VoiceSettings,
+    pub polish: PolishSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            onboarded: false,
+            autostart: false,
+            voice: VoiceSettings {
+                source: VoiceSource::Internal,
+                ime: ImeSettings { app: ImeApp::Wechat, hotkey: "CommandOrControl+Alt+J".into() },
+                method: VoiceMethod::Hybrid,
+                native: NativeSettings {
+                    provider: NativeProvider::Gemini,
+                    base_url: "https://generativelanguage.googleapis.com".into(),
+                    model: "gemini-2.5-flash".into(),
+                },
+                asr: AsrSettings {
+                    base_url: "https://open.bigmodel.cn/api/paas/v4".into(),
+                    model: "glm-asr".into(),
+                    language: "zh".into(),
+                },
+                offline: OfflineSettings { language: "zh".into(), ..Default::default() },
+                hold_ms: 400,
+                max_secs: 180,
+            },
+            polish: PolishSettings {
+                enabled: true,
+                vendor: "DeepSeek".into(),
+                base_url: "https://api.deepseek.com".into(),
+                model: "deepseek-chat".into(),
+                verified_at: None,
+            },
+        }
+    }
+}
+
+impl Settings {
+    pub fn normalize(&mut self) {
+        self.voice.hold_ms = self.voice.hold_ms.clamp(150, 2000);
+        self.voice.max_secs = self.voice.max_secs.clamp(10, 600);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_normal() {
+        let c = Config::default();
+        let mut n = c.clone();
+        n.normalize();
+        assert_eq!(c, n);
+        for m in &c.modes {
+            assert_eq!(m.keys.len(), 9);
+            assert_eq!(m.switch.len(), 3);
+        }
+    }
+
+    #[test]
+    fn diff_counts_each_item() {
+        let a = Config::default();
+        let mut b = a.clone();
+        assert_eq!(a.diff_count(&b), 0);
+        b.modes[0].keys[2].label = "改了".into();
+        b.modes[1].switch[0].color = "#000000".into();
+        b.lights.error.color = "#ffffff".into();
+        assert_eq!(b.diff_count(&a), 3);
+        b.modes.push(Mode { id: "new".into(), ..a.modes[0].clone() });
+        assert_eq!(b.diff_count(&a), 4);
+    }
+
+    #[test]
+    fn action_json_shape() {
+        let a = Action::combo(&[Mod::Mod, Mod::Shift], "p");
+        let j = serde_json::to_string(&a).unwrap();
+        assert_eq!(j, r#"{"type":"combo","mods":["mod","shift"],"key":"p"}"#);
+        let back: Action = serde_json::from_str(&j).unwrap();
+        assert_eq!(a, back);
+    }
+}

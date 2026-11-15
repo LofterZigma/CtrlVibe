@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>CtrlVibe 需要麦克风来录下你按 Record 键时说的话。</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>CtrlVibe 用语音识别把你说的话转成文字。</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>CtrlVibe 通过蓝牙连接 CtrlVibe 键盘。</string>
+  <key>LSUIElement</key>
+  <false/>
+</dict>
+</plist>

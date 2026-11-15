@@ -86,6 +86,7 @@ export const KEYCAPS: { legend: string; icon: ReactNode }[] = [
   { legend: "Git", icon: I(<path d="M7 4v10M7 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM17 10c0 4-10 2-10 4" />) },
   { legend: "提问", icon: I(<path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H10l-5 4v-4a3 3 0 0 1-1-2.2zM9 10h.01M12 10h.01M15 10h.01" />) },
   { legend: "执行", icon: I(<path d="M13 2L4 14h7l-1 8 9-12h-7z" />) },
+  { legend: "撤销", icon: I(<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />) },
 ];
 
 export function KeyCap({

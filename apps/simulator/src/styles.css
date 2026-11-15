@@ -97,6 +97,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .lcd { display: block; border-radius: 3px; }
 .lcd-glare { position: absolute; inset: 9px; border-radius: 3px; pointer-events: none; background: linear-gradient(155deg, rgba(255,255,255,.07) 0%, transparent 35%); }
 
+.knob-row { display: flex; align-items: flex-start; gap: 22px; }
+.knob-row .keycap.record { width: 92px; height: 92px; margin-top: 0; }
 .knob-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .knob-ring { position: absolute; top: -6px; left: 50%; width: 104px; height: 104px; margin-left: -52px; border-radius: 50%; pointer-events: none; transition: box-shadow .2s; }
 .knob {

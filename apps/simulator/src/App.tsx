@@ -8,8 +8,8 @@ import { api, useSim, useTick, type Snapshot } from "./sim";
 
 const KEY_SHORTCUTS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/** 键帽排布（参照产品图）：第三行中间是 Record。K9 在实体键盘上没有单独的键帽，可在右侧面板或按 9 触发 */
-const GRID: (number | "rec")[] = [0, 1, 2, 3, 4, 5, 6, "rec", 7];
+/** 3×3 键帽依次是 K1–K9；Record 键在旋钮左侧 */
+const GRID = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 
 export function App() {
   const { snap, frame, light, log, clearLog, setPaused } = useSim();
@@ -112,35 +112,33 @@ export function App() {
             <UsbPort plugged={snap.usb.enabled} onToggle={() => api.setLink("usb", !snap.usb.enabled)} />
             <div className="device-top">
               <div className="keygrid">
-                {GRID.map((slot) =>
-                  slot === "rec" ? (
-                    <RecordKey
-                      key="rec"
-                      recording={recording}
-                      external={!!extDown.rec}
-                      onDown={() => send({ t: "record", down: true })}
-                      onUp={() => send({ t: "record", down: false })}
-                    />
-                  ) : (
-                    <KeyCap
-                      key={slot}
-                      index={slot}
-                      synced={profileMode?.keyLabels[slot]}
-                      external={!!extDown[`k${slot}`]}
-                      onDown={() => send({ t: "key", id: slot, down: true })}
-                      onUp={() => send({ t: "key", id: slot, down: false })}
-                    />
-                  ),
-                )}
+                {GRID.map((slot) => (
+                  <KeyCap
+                    key={slot}
+                    index={slot}
+                    synced={profileMode?.keyLabels[slot]}
+                    external={!!extDown[`k${slot}`]}
+                    onDown={() => send({ t: "key", id: slot, down: true })}
+                    onUp={() => send({ t: "key", id: slot, down: false })}
+                  />
+                ))}
               </div>
               <div className="col-right">
                 <Lcd frame={snap.active ? frame : null} tick={tick} width={236} />
-                <Knob
-                  nudge={nudge}
-                  ring={ringColor}
-                  onTurn={(delta) => send({ t: "knob", delta })}
-                  onPress={(down) => send({ t: "knobPress", down })}
-                />
+                <div className="knob-row">
+                  <RecordKey
+                    recording={recording}
+                    external={!!extDown.rec}
+                    onDown={() => send({ t: "record", down: true })}
+                    onUp={() => send({ t: "record", down: false })}
+                  />
+                  <Knob
+                    nudge={nudge}
+                    ring={ringColor}
+                    onTurn={(delta) => send({ t: "knob", delta })}
+                    onPress={(down) => send({ t: "knobPress", down })}
+                  />
+                </div>
                 <ToggleSwitch pos={snap.switchPos} names={profileMode?.switchNames ?? []} onChange={(pos) => send({ t: "switch", pos })} />
               </div>
             </div>
@@ -334,11 +332,6 @@ function Panel(props: {
         </div>
       </section>
 
-      <section>
-        <h3>没有键帽的按键</h3>
-        <p className="small muted">产品图上 Record 占了一个键位，第 9 个可编程键（K9）没有键帽，用这个按钮或数字键 9 触发。</p>
-        <HoldButton label="K9" onDown={() => api.input({ t: "key", id: 8, down: true })} onUp={() => api.input({ t: "key", id: 8, down: false })} />
-      </section>
 
       <section className="grow">
         <h3>
@@ -377,24 +370,3 @@ function Panel(props: {
   );
 }
 
-function HoldButton({ label, onDown, onUp }: { label: string; onDown: () => void; onUp: () => void }) {
-  const held = useRef(false);
-  const up = () => {
-    if (!held.current) return;
-    held.current = false;
-    onUp();
-  };
-  return (
-    <button
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        held.current = true;
-        onDown();
-      }}
-      onPointerUp={up}
-      onPointerCancel={up}
-    >
-      {label}
-    </button>
-  );
-}

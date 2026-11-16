@@ -1,11 +1,13 @@
-// 配置区中间的 3D 键盘（黏土风，参照 keyboard.html）。
-// 点击部件可选中；选中的部件用一个圆角框框起来，并从左侧按钮连线过来（连线与框画在叠加的 SVG 上，每帧按相机投影重算）。
+// 配置区中间的 3D 键盘：黑色亚克力 Macropad（参照 macropad-acrylic.html）。
+// 3×3 键帽中，后排左键是硬件 Record（录音）键，其余 8 个是可编程键 K1–K8。
+// 点击部件可选中；选中的部件用一个圆角框框起来，并从左侧按钮连线过来（框挂在模型坐标里，随模型转动）。
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { drawLcd } from "@shared/lcd";
+import { hexToRgb } from "@shared/lights";
 import type { LightCmd, ScreenFrame } from "@shared/protocol";
 import type { Selection } from "../state";
 
@@ -23,14 +25,15 @@ export interface KeyboardState {
 }
 
 const C = {
-  body: 0xd2c6b5,
-  tray: 0x3f4147,
-  key: 0x55575e,
-  accent: 0xf26a2e,
-  screenF: 0x3f4147,
-  knob: 0x6a6d74,
-  knobTop: 0x7c7f86,
-  slider: 0xf4efe6,
+  acrylic: 0x15161a,
+  plate: 0x1a1c21,
+  keycap: 0x2a2f3e,
+  keycapSel: 0x47506a,
+  screen: 0x23262d,
+  metal: 0xc9ccd2,
+  knob: 0x202227,
+  legend: "#d8dbe4",
+  legendDim: "rgba(216,219,228,.55)",
 };
 
 /** 选中项对应的部件 */
@@ -55,34 +58,75 @@ function targetOf(sel: Selection): { part: PartKey; key?: number } | null {
   }
 }
 
-function keyLabelTexture(n: number, label: string): THREE.CanvasTexture {
-  const cv = document.createElement("canvas");
-  cv.width = cv.height = 256;
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  paintKeyLabel(cv, n, label);
-  return tex;
+/** 键帽排布（与参考图一致）：后排 Record/Run/Stop，中排 Apply/Retry/Agent，前排 Model/Diff/Prompt */
+interface Slot {
+  /** 可编程键编号（0 = K1）；"rec" 为硬件 Record 键 */
+  idx: number | "rec";
+  x: number;
+  z: number;
+  glyph: string;
+  glyphColor?: string;
+  printed: string;
 }
+const SLOTS: Slot[] = [
+  { idx: "rec", x: -1.9, z: -0.3, glyph: "●", glyphColor: "#ff5a5a", printed: "Record" },
+  { idx: 0, x: 0, z: -0.3, glyph: "▶", glyphColor: "#6ee07a", printed: "Run" },
+  { idx: 1, x: 1.9, z: -0.3, glyph: "■", glyphColor: "#ff5a5a", printed: "Stop" },
+  { idx: 2, x: -1.9, z: 1.6, glyph: "✓", glyphColor: "#6ee07a", printed: "Apply" },
+  { idx: 3, x: 0, z: 1.6, glyph: "↻", printed: "Retry" },
+  { idx: 4, x: 1.9, z: 1.6, glyph: "◈", printed: "Agent" },
+  { idx: 5, x: -1.9, z: 3.5, glyph: "⌬", printed: "Model" },
+  { idx: 6, x: 0, z: 3.5, glyph: "</>", printed: "Diff" },
+  { idx: 7, x: 1.9, z: 3.5, glyph: "▭", printed: "Prompt" },
+];
 
-function paintKeyLabel(cv: HTMLCanvasElement, n: number, label: string) {
+/** 键帽正面：图标 + 印字 + 键号 + 电脑端配置的名称 */
+function paintLegend(cv: HTMLCanvasElement, slot: Slot, configured: string) {
   const g = cv.getContext("2d")!;
   g.clearRect(0, 0, 256, 256);
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillStyle = "rgba(233,223,208,.55)";
-  g.font = `600 40px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif`;
-  g.fillText(`K${n}`, 128, label ? 92 : 128);
-  if (label) {
-    g.fillStyle = "#efe6d8";
-    let size = 52;
-    g.font = `600 ${size}px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif`;
-    while (g.measureText(label).width > 220 && size > 26) {
-      size -= 2;
-      g.font = `600 ${size}px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif`;
-    }
-    g.fillText(label, 128, 160);
+  if (slot.idx !== "rec") {
+    g.fillStyle = C.legendDim;
+    g.font = '700 24px "Segoe UI", Arial, sans-serif';
+    g.textAlign = "left";
+    g.fillText(`K${(slot.idx as number) + 1}`, 22, 26);
+    g.textAlign = "center";
   }
+  g.fillStyle = slot.glyphColor ?? C.legend;
+  const small = slot.glyph.length > 2;
+  g.font = `700 ${small ? 44 : 64}px "Segoe UI Symbol", "Apple Symbols", "Segoe UI", Arial, sans-serif`;
+  g.fillText(slot.glyph, 128, small ? 76 : 74);
+  g.fillStyle = C.legend;
+  g.font = '600 34px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+  g.fillText(slot.printed, 128, 150);
+  if (configured && configured !== slot.printed) {
+    g.fillStyle = "#ffa06a";
+    let size = 30;
+    g.font = `600 ${size}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`;
+    while (g.measureText(configured).width > 190 && size > 18) {
+      size -= 2;
+      g.font = `600 ${size}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`;
+    }
+    g.fillText(configured, 128, 200);
+  }
+}
+
+/** 键帽上窄下宽 */
+function makeKeycapGeo(bottom: number, top: number, h: number) {
+  const geo = new RoundedBoxGeometry(bottom, h, bottom, 6, 0.18);
+  const pos = geo.attributes.position;
+  const taper = top / bottom;
+  for (let i = 0; i < pos.count; i++) {
+    const py = pos.getY(i);
+    const t = (py + h / 2) / h;
+    const s = THREE.MathUtils.lerp(1, taper, t);
+    pos.setX(i, pos.getX(i) * s);
+    pos.setZ(i, pos.getZ(i) * s);
+    if (t > 0.98) pos.setY(i, py - 0.05 * (1 - Math.pow(pos.getX(i) / (top / 2), 2)));
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export function useKeyboard3D(
@@ -113,45 +157,41 @@ export function useKeyboard3D(
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
     const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 200);
-    camera.position.set(9, 27, 40);
+    camera.position.set(-7.5, 15.5, 33);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.enablePan = false;
-    controls.minDistance = 30;
-    controls.maxDistance = 70;
-    controls.maxPolarAngle = Math.PI / 2 - 0.12;
-    controls.target.set(0, 1.4, 0.4);
+    controls.minDistance = 16;
+    controls.maxDistance = 64;
+    controls.maxPolarAngle = Math.PI / 2 - 0.1;
+    controls.target.set(0, 1.2, 1.0);
 
-    scene.add(new THREE.HemisphereLight(0xfff4e6, 0xd8c5ad, 0.75));
-    const sun = new THREE.DirectionalLight(0xfff6ea, 1.5);
-    sun.position.set(-6, 18, 12);
+    scene.add(new THREE.HemisphereLight(0xfff4e6, 0xd8c5ad, 0.45));
+    const sun = new THREE.DirectionalLight(0xfff6ea, 1.6);
+    sun.position.set(-8, 18, 10);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -14, bottom: -14, right: 14, top: 14, near: 1, far: 60 });
+    Object.assign(sun.shadow.camera, { left: -10, bottom: -10, right: 10, top: 10, near: 1, far: 60 });
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.02;
     scene.add(sun);
-    const rim = new THREE.DirectionalLight(0xffffff, 0.5);
-    rim.position.set(10, 8, -10);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.6);
+    rim.position.set(12, 8, -10);
     scene.add(rim);
 
-    const clay = (color: number, extra: THREE.MeshStandardMaterialParameters = {}) =>
-      new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, envMapIntensity: 0.6, ...extra });
     const M = {
-      body: clay(C.body),
-      tray: clay(C.tray, { roughness: 0.95 }),
-      key: clay(C.key),
-      keyHot: clay(0x6a6d75),
-      screenF: clay(C.screenF),
-      knob: clay(C.knob, { roughness: 0.75 }),
-      knobTop: clay(C.knobTop, { roughness: 0.7 }),
-      slider: clay(C.slider),
+      acrylic: new THREE.MeshPhysicalMaterial({ color: C.acrylic, roughness: 0.22, metalness: 0, clearcoat: 0.85, clearcoatRoughness: 0.12, envMapIntensity: 0.55 }),
+      plate: new THREE.MeshStandardMaterial({ color: C.plate, roughness: 0.7, metalness: 0.1 }),
+      keycap: new THREE.MeshStandardMaterial({ color: C.keycap, roughness: 0.8, metalness: 0, envMapIntensity: 0.45 }),
+      screen: new THREE.MeshPhysicalMaterial({ color: C.screen, roughness: 0.1, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.4 }),
+      metal: new THREE.MeshStandardMaterial({ color: C.metal, roughness: 0.3, metalness: 1, envMapIntensity: 1.3 }),
+      knob: new THREE.MeshStandardMaterial({ color: C.knob, roughness: 0.45, metalness: 0.6, envMapIntensity: 1 }),
+      switchH: new THREE.MeshPhysicalMaterial({ color: 0xcfe9ff, roughness: 0.35, transmission: 0.7, thickness: 0.3, transparent: true, opacity: 0.8, emissive: 0x7fd0ff, emissiveIntensity: 0.15 }),
     };
 
     const pad = new THREE.Group();
-    pad.rotation.y = -0.32;
-    pad.position.y = 0.4;
+    pad.rotation.y = 0.28;
     scene.add(pad);
     const parts: Record<PartKey, THREE.Object3D[]> = { keys: [], knob: [], switch: [], lights: [], screen: [], mode: [], record: [] };
     const pickables: { mesh: THREE.Object3D; sel: Selection }[] = [];
@@ -164,114 +204,199 @@ export function useKeyboard3D(
       return mesh;
     };
 
-    // 机身
-    const BODY_W = 16, BODY_D = 11.5, BODY_H = 2.4, TOP = BODY_H;
-    const body = add(new RoundedBoxGeometry(BODY_W, BODY_H, BODY_D, 8, 0.9), M.body, 0, BODY_H / 2, 0);
-    parts.mode.push(body);
+    // —— 外壳：黑色亚克力三明治叠层 ——
+    const BODY_W = 8, BODY_D = 11.5;
+    let by = 0;
+    for (const [h, inset] of [[0.35, 0], [1.15, 0.12], [0.35, 0]] as [number, number][]) {
+      const layer = add(new RoundedBoxGeometry(BODY_W - inset * 2, h, BODY_D - inset * 2, 3, 0.1), M.acrylic, 0, by + h / 2, 0);
+      parts.mode.push(layer);
+      pickables.push({ mesh: layer, sel: { kind: "mode" } });
+      by += h;
+    }
+    const TOP = by; // 1.85
 
-    // 前沿灯条（颜色和效果随电脑下发的灯效变化）
-    const barMat = new THREE.MeshStandardMaterial({ color: 0x888888, emissive: 0xffffff, emissiveIntensity: 0.3, roughness: 0.5 });
-    const bar = add(new RoundedBoxGeometry(BODY_W - 4, 0.42, 0.42, 3, 0.2), barMat, 0, 0.8, BODY_D / 2 + 0.08);
-    parts.lights.push(bar);
-    pickables.push({ mesh: bar, sel: { kind: "lights" } });
-
-    // 键帽
-    const PITCH = 2.05, KEY = 1.75, KEY_H = 1.0;
-    const keysX0 = -5.5, keysZ0 = -2.4;
-    const trayW = PITCH * 2 + KEY + 0.7;
-    const tray = add(new RoundedBoxGeometry(trayW, 0.3, trayW, 4, 0.14), M.tray, keysX0 + PITCH, TOP + 0.08, keysZ0 + PITCH);
-    parts.keys.push(tray);
-    const keyGeo = new RoundedBoxGeometry(KEY, KEY_H, KEY, 6, 0.42);
-    const keyBaseY = TOP + 0.2 + KEY_H / 2 - 0.05;
-    const keyMeshes: THREE.Mesh[] = [];
-    const keyLabels: { cv: HTMLCanvasElement; tex: THREE.CanvasTexture; text: string }[] = [];
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) {
-        const i = r * 3 + c;
-        const k = add(keyGeo, M.key.clone(), keysX0 + c * PITCH, keyBaseY, keysZ0 + r * PITCH);
-        const tex = keyLabelTexture(i + 1, "");
-        const lbl = new THREE.Mesh(new THREE.PlaneGeometry(KEY - 0.5, KEY - 0.5), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-        lbl.rotation.x = -Math.PI / 2;
-        lbl.position.y = KEY_H / 2 + 0.01;
-        k.add(lbl);
-        keyMeshes.push(k);
-        keyLabels.push({ cv: tex.image as HTMLCanvasElement, tex, text: "" });
-        pickables.push({ mesh: k, sel: { kind: "key", index: i } });
-      }
+    // 四角螺丝
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const x = sx * (BODY_W / 2 - 0.55), z = sz * (BODY_D / 2 - 0.55);
+      add(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 24), M.metal, x, TOP + 0.025, z);
+      add(new THREE.BoxGeometry(0.2, 0.02, 0.04), M.plate, x, TOP + 0.055, z);
+      add(new THREE.BoxGeometry(0.04, 0.02, 0.2), M.plate, x, TOP + 0.055, z);
     }
 
-    // 屏幕（贴图画的是键盘屏幕当前内容）
-    const SCR_X = 4.2, SCR_Z = -2.5, SCR_W = 5.2, SCR_D = 3.3;
-    const scrF = add(new RoundedBoxGeometry(SCR_W, 0.5, SCR_D, 4, 0.2), M.screenF, SCR_X, TOP + 0.2, SCR_Z);
+    // —— 键区 3×3 ——
+    const PITCH = 1.9, KEY_B = 1.78, KEY_T = 1.28, KEY_H = 0.85;
+    const BLOCK = PITCH * 3;
+    const blockCz = 3.5 - PITCH; // 1.6
+    const plateMesh = add(new THREE.BoxGeometry(BLOCK + 0.3, 0.12, BLOCK + 0.3), M.plate, 0, TOP - 0.05, blockCz);
+    parts.keys.push(plateMesh);
+
+    // 底部 RGB 灯板：颜色和效果由电脑下发的灯效决定，从键帽缝隙透出
+    const glowCanvas = document.createElement("canvas");
+    glowCanvas.width = glowCanvas.height = 256;
+    const glowTex = new THREE.CanvasTexture(glowCanvas);
+    glowTex.colorSpace = THREE.SRGBColorSpace;
+    const glowMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: glowTex, emissiveIntensity: 1.6, roughness: 1 });
+    const glowMesh = add(new THREE.BoxGeometry(BLOCK - 0.1, 0.04, BLOCK - 0.1), glowMat, 0, TOP + 0.02, blockCz);
+    parts.lights.push(glowMesh);
+    pickables.push({ mesh: glowMesh, sel: { kind: "lights" } });
+    const glowLights = [new THREE.PointLight(0x3df0ff, 3, 5.5, 2), new THREE.PointLight(0xff5ad5, 3, 5.5, 2)];
+    glowLights[0].position.set(-1.2, TOP + 0.35, blockCz - 1.2);
+    glowLights[1].position.set(1.2, TOP + 0.35, blockCz + 1.2);
+    glowLights.forEach((l) => pad.add(l));
+
+    let glowKey = "";
+    const paintGlow = (color: string, effect: LightCmd["effect"], flow: number) => {
+      const g = glowCanvas.getContext("2d")!;
+      const [r, gg, b] = hexToRgb(color);
+      g.clearRect(0, 0, 256, 256);
+      g.fillStyle = `rgb(${r * 0.25},${gg * 0.25},${b * 0.25})`;
+      g.fillRect(0, 0, 256, 256);
+      const blobs: [number, number][] =
+        effect === "flow"
+          ? [
+              [((flow * 0.12) % 300) - 20, 90],
+              [((flow * 0.12 + 150) % 300) - 20, 180],
+            ]
+          : [
+              [80, 90],
+              [180, 180],
+            ];
+      for (const [cx, cy] of blobs) {
+        const grad = g.createRadialGradient(cx, cy, 0, cx, cy, 150);
+        grad.addColorStop(0, `rgba(${Math.min(255, r + 60)},${Math.min(255, gg + 60)},${Math.min(255, b + 60)},1)`);
+        grad.addColorStop(0.5, `rgba(${r},${gg},${b},0.7)`);
+        grad.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 256, 256);
+      }
+      glowTex.needsUpdate = true;
+    };
+    paintGlow("#7c5cff", "solid", 0);
+
+    // 键帽
+    const keycapGeo = makeKeycapGeo(KEY_B, KEY_T, KEY_H);
+    interface Cap {
+      slot: Slot;
+      group: THREE.Group;
+      mat: THREE.MeshStandardMaterial;
+      baseY: number;
+      cv: HTMLCanvasElement;
+      tex: THREE.CanvasTexture;
+      text: string;
+    }
+    const caps: Cap[] = [];
+    for (const slot of SLOTS) {
+      // 轴体
+      if (slot.idx !== "rec") {
+        add(new RoundedBoxGeometry(1.4, 0.5, 1.4, 2, 0.08), M.switchH, slot.x, TOP + 0.25, slot.z);
+        add(new THREE.BoxGeometry(0.4, 0.5, 0.4), M.plate, slot.x, TOP + 0.55, slot.z);
+      }
+      const group = new THREE.Group();
+      group.position.set(slot.x, TOP + 0.5 + KEY_H / 2, slot.z);
+      pad.add(group);
+      const mat = M.keycap.clone();
+      const cap = add(keycapGeo, mat, 0, 0, 0, group);
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 256;
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      paintLegend(cv, slot, "");
+      const legend = new THREE.Mesh(
+        new THREE.PlaneGeometry(KEY_T - 0.18, KEY_T - 0.18),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+      );
+      legend.rotation.x = -Math.PI / 2;
+      legend.position.y = KEY_H / 2 + 0.012;
+      group.add(legend);
+      caps.push({ slot, group, mat, baseY: group.position.y, cv, tex, text: "" });
+      if (slot.idx === "rec") {
+        parts.record.push(group);
+        pickables.push({ mesh: cap, sel: { kind: "voice" } });
+      } else {
+        parts.keys.push(group);
+        pickables.push({ mesh: cap, sel: { kind: "key", index: slot.idx } });
+      }
+    }
+    const capOf = (index: number) => caps.find((c) => c.slot.idx === index);
+
+    // —— 屏幕：后排正中（旋钮与拨杆之间） ——
+    const SCR_W = 2.8;
+    const SCR_D = (SCR_W * 9) / 16;
+    const SCR_X = 0.35;
+    const SCR_Z = -3.08 - SCR_D / 2;
+    const scrF = add(new RoundedBoxGeometry(SCR_W, 0.1, SCR_D, 3, 0.05), M.screen, SCR_X, TOP + 0.03, SCR_Z);
     const lcdCanvas = document.createElement("canvas");
     lcdCanvas.width = 480;
     lcdCanvas.height = 270;
     const lcdTex = new THREE.CanvasTexture(lcdCanvas);
     lcdTex.colorSpace = THREE.SRGBColorSpace;
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(SCR_W - 0.6, ((SCR_W - 0.6) * 135) / 240), new THREE.MeshBasicMaterial({ map: lcdTex, toneMapped: false }));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(SCR_W - 0.08, SCR_D - 0.08), new THREE.MeshBasicMaterial({ map: lcdTex, toneMapped: false }));
     scr.rotation.x = -Math.PI / 2;
-    scr.position.set(SCR_X, TOP + 0.46, SCR_Z);
+    scr.position.set(SCR_X, TOP + 0.085, SCR_Z);
     pad.add(scr);
     parts.screen.push(scrF);
     pickables.push({ mesh: scrF, sel: { kind: "screen" } }, { mesh: scr, sel: { kind: "screen" } });
 
-    // 旋钮
-    const KN_X = 4.2, KN_Z = 1.0, KN_R = 1.05, KN_H = 1.1;
-    const knBase = add(new THREE.CylinderGeometry(1.3, 1.3, 0.16, 48), M.tray, KN_X, TOP + 0.08, KN_Z);
+    // —— 旋钮：后左角 ——
+    const KN_X = -2.8, KN_Z = -3.7, KN_R = 0.9, KN_H = 1.1;
     const knob = new THREE.Group();
-    knob.position.set(KN_X, TOP + 0.16, KN_Z);
+    knob.position.set(KN_X, TOP, KN_Z);
     pad.add(knob);
-    const kn1 = add(new THREE.CylinderGeometry(KN_R, KN_R, KN_H - 0.3, 48), M.knob, 0, (KN_H - 0.3) / 2, 0, knob);
-    const kn2 = add(new THREE.TorusGeometry(KN_R - 0.3, 0.3, 16, 48), M.knob, 0, KN_H - 0.3, 0, knob);
-    kn2.rotation.x = Math.PI / 2;
-    const kn3 = add(new THREE.CylinderGeometry(KN_R - 0.3, KN_R - 0.3, 0.1, 48), M.knobTop, 0, KN_H - 0.05, 0, knob);
-    add(new RoundedBoxGeometry(0.5, 0.06, 0.16, 2, 0.03), M.slider, KN_R - 0.6, KN_H + 0.02, 0, knob);
-    parts.knob.push(knBase, knob);
-    for (const m of [knBase, kn1, kn2, kn3]) pickables.push({ mesh: m, sel: { kind: "knob" } });
+    const kn1 = add(new THREE.CylinderGeometry(KN_R, KN_R, KN_H, 64), M.knob, 0, KN_H / 2, 0, knob);
+    const kn2 = add(new THREE.CylinderGeometry(KN_R - 0.05, KN_R - 0.05, 0.06, 64), M.metal, 0, KN_H + 0.03, 0, knob);
+    const kn3 = add(new THREE.CylinderGeometry(KN_R - 0.2, KN_R - 0.2, 0.05, 64), M.knob, 0, KN_H + 0.06, 0, knob);
+    add(new THREE.BoxGeometry(0.06, 0.03, 0.45), M.metal, 0, KN_H + 0.1, -(KN_R - 0.45), knob);
+    {
+      const ridge = new THREE.BoxGeometry(0.05, KN_H - 0.3, 0.08);
+      for (let i = 0; i < 48; i++) {
+        const a = (i / 48) * Math.PI * 2;
+        const m = new THREE.Mesh(ridge, M.knob);
+        m.position.set(Math.cos(a) * (KN_R + 0.01), KN_H / 2, Math.sin(a) * (KN_R + 0.01));
+        m.rotation.y = -a;
+        m.castShadow = true;
+        knob.add(m);
+        pickables.push({ mesh: m, sel: { kind: "knob" } });
+      }
+    }
+    parts.knob.push(knob);
+    for (const m of [kn1, kn2, kn3]) pickables.push({ mesh: m, sel: { kind: "knob" } });
 
-    // Record（旋钮左侧）
-    const RC_X = 1.4, RC_Z = KN_Z, RC_R = 0.72, RC_H = 0.55;
-    const rcBase = add(new THREE.CylinderGeometry(RC_R + 0.3, RC_R + 0.3, 0.16, 48), M.tray, RC_X, TOP + 0.08, RC_Z);
-    const rec = new THREE.Group();
-    rec.position.set(RC_X, TOP + 0.16, RC_Z);
-    pad.add(rec);
-    const recMat = clay(C.accent, { roughness: 0.7, emissive: new THREE.Color(C.accent), emissiveIntensity: 0 });
-    const rc1 = add(new THREE.CylinderGeometry(RC_R, RC_R, RC_H - 0.22, 48), recMat, 0, (RC_H - 0.22) / 2, 0, rec);
-    const rc2 = add(new THREE.TorusGeometry(RC_R - 0.22, 0.22, 16, 48), recMat, 0, RC_H - 0.22, 0, rec);
-    rc2.rotation.x = Math.PI / 2;
-    const rc3 = add(new THREE.CylinderGeometry(RC_R - 0.22, RC_R - 0.22, 0.1, 48), recMat, 0, RC_H - 0.05, 0, rec);
-    add(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 32), M.slider, 0, RC_H + 0.02, 0, rec);
-    parts.record.push(rcBase, rec);
-    for (const m of [rc1, rc2, rc3]) pickables.push({ mesh: m, sel: { kind: "voice" } });
+    // —— 拨杆：右后角 ——
+    const TG_X = 3.0, TG_Z = -3.5;
+    const toggle = new THREE.Group();
+    toggle.position.set(TG_X, TOP, TG_Z);
+    pad.add(toggle);
+    const tg1 = add(new THREE.CylinderGeometry(0.42, 0.42, 0.1, 32), M.metal, 0, 0.05, 0, toggle);
+    const tg2 = add(new THREE.CylinderGeometry(0.34, 0.34, 0.14, 6), M.metal, 0, 0.17, 0, toggle);
+    const tg3 = add(new THREE.CylinderGeometry(0.24, 0.24, 0.12, 32), M.metal, 0, 0.3, 0, toggle);
+    const lever = new THREE.Group();
+    lever.position.y = 0.34;
+    lever.rotation.x = 0.4;
+    toggle.add(lever);
+    const lv1 = add(new THREE.CylinderGeometry(0.08, 0.1, 1.0, 24), M.metal, 0, 0.5, 0, lever);
+    const lv2 = add(new THREE.SphereGeometry(0.12, 24, 16), M.metal, 0, 1.0, 0, lever);
+    parts.switch.push(toggle);
+    for (const m of [tg1, tg2, tg3, lv1, lv2]) pickables.push({ mesh: m, sel: { kind: "switch" } });
 
-    // 三档拨杆
-    const SL_X = 4.2, SL_Z = 3.7, SL_W = 3.2;
-    const slTrack = add(new RoundedBoxGeometry(SL_W, 0.2, 0.5, 3, 0.1), M.tray, SL_X, TOP + 0.05, SL_Z);
-    const lever = add(new RoundedBoxGeometry(0.6, 0.55, 0.42, 3, 0.15), M.slider, SL_X, TOP + 0.35, SL_Z);
-    const dots = [-1, 0, 1].map((i) =>
-      add(new THREE.CylinderGeometry(0.09, 0.09, 0.06, 16), M.tray, SL_X + i * (SL_W / 2 - 0.4), TOP + 0.02, SL_Z + 0.65),
-    );
-    parts.switch.push(slTrack, lever, ...dots);
-    for (const m of [slTrack, lever]) pickables.push({ mesh: m, sel: { kind: "switch" } });
-
-    // 悬浮光斑
+    // —— 悬浮光斑 ——
     {
       const cv = document.createElement("canvas");
       cv.width = cv.height = 256;
       const g = cv.getContext("2d")!;
       const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-      grad.addColorStop(0, "rgba(120,85,50,0.42)");
-      grad.addColorStop(0.5, "rgba(120,85,50,0.16)");
-      grad.addColorStop(1, "rgba(120,85,50,0)");
+      grad.addColorStop(0, "rgba(90,70,50,0.5)");
+      grad.addColorStop(0.5, "rgba(90,70,50,0.2)");
+      grad.addColorStop(1, "rgba(90,70,50,0)");
       g.fillStyle = grad;
       g.fillRect(0, 0, 256, 256);
       const blob = new THREE.Mesh(
-        new THREE.PlaneGeometry(BODY_W * 1.4, BODY_D * 1.4),
+        new THREE.PlaneGeometry(BODY_W * 1.6, BODY_D * 1.4),
         new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false }),
       );
       blob.rotation.x = -Math.PI / 2;
       blob.rotation.z = pad.rotation.y;
-      blob.position.y = -0.9;
+      blob.position.y = -0.6;
       scene.add(blob);
     }
 
@@ -281,8 +406,7 @@ export function useKeyboard3D(
       if (!w || !h) return;
       renderer.setSize(w, h);
       camera.aspect = w / h;
-      // 窄窗口时拉远一点，保证整台键盘都在画面里
-      camera.fov = w / h < 1.15 ? 36 : w / h < 1.5 ? 30 : 27;
+      camera.fov = w / h < 1.0 ? 34 : w / h < 1.3 ? 30 : 27;
       camera.updateProjectionMatrix();
     };
     const ro = new ResizeObserver(resize);
@@ -307,7 +431,7 @@ export function useKeyboard3D(
       }
       return null;
     };
-    const onDown = (e: PointerEvent) => (downAt = { x: e.clientX, y: e.clientY });
+    const onDown = (e: PointerEvent) => ((downAt = { x: e.clientX, y: e.clientY }), undefined);
     const onUp = (e: PointerEvent) => {
       if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
       const s = hit(e);
@@ -320,10 +444,10 @@ export function useKeyboard3D(
     renderer.domElement.addEventListener("pointerup", onUp);
     renderer.domElement.addEventListener("pointermove", onMove);
 
-    // —— 框选：一个圆角框挂在键盘模型上（在模型坐标里），跟着模型一起转动、遮挡 ——
+    // —— 框选：圆角框挂在模型坐标里，跟着模型一起转 ——
     const HL = new THREE.Color(0xf26a2e);
     const ringMat = new THREE.MeshBasicMaterial({ color: HL, toneMapped: false, side: THREE.DoubleSide });
-    const fillMat = new THREE.MeshBasicMaterial({ color: HL, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    const fillMat = new THREE.MeshBasicMaterial({ color: HL, transparent: true, opacity: 0.1, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
     const ring = new THREE.Mesh(new THREE.BufferGeometry(), ringMat);
     const fill = new THREE.Mesh(new THREE.BufferGeometry(), fillMat);
     for (const m of [ring, fill]) {
@@ -348,7 +472,6 @@ export function useKeyboard3D(
       return sh;
     };
 
-    // 部件在模型坐标里的包围盒
     const local = new THREE.Box3();
     const tmpBox = new THREE.Box3();
     const inv = new THREE.Matrix4();
@@ -376,51 +499,46 @@ export function useKeyboard3D(
 
     const updateFrame = () => {
       const t = targetOf(stateRef.current.selection);
-      const objs = !t ? null : t.part === "keys" && t.key !== undefined ? [keyMeshes[t.key]] : parts[t.part];
+      let objs: THREE.Object3D[] | null = null;
+      if (t) {
+        if (t.part === "keys" && t.key !== undefined) {
+          const c = capOf(t.key);
+          objs = c ? [c.group] : [plateMesh];
+        } else {
+          objs = parts[t.part];
+        }
+      }
       const bb = objs ? partBox(objs) : null;
       if (!bb) {
         ring.visible = fill.visible = false;
         return null;
       }
+      // 框一律贴在面板高度、部件脚下的那一层：不跟着部件的高度走，看上去就像套在底部
       const part = t!.part;
-      // 灯条在前沿立面上，框竖着贴在立面；其它部件的框平贴在它所在的表面上
-      const upright = part === "lights";
-      const margin = part === "mode" ? 0.35 : 0.22;
+      const y = TOP + 0.05;
+      const margin = part === "mode" || part === "lights" ? 0.3 : part === "keys" && t!.key === undefined ? 0.24 : part === "switch" ? 0.22 : 0.14;
       const w = bb.max.x - bb.min.x + margin * 2;
-      const d = upright ? bb.max.y - bb.min.y + margin * 2 : bb.max.z - bb.min.z + margin * 2;
-      const cx = (bb.min.x + bb.max.x) / 2;
-      const cz = upright ? bb.max.z + 0.04 : (bb.min.z + bb.max.z) / 2;
-      const surface = part === "keys" ? TOP + 0.26 : part === "mode" ? 0.02 : TOP + 0.03;
-      const y = upright ? (bb.min.y + bb.max.y) / 2 : Math.max(surface, Math.min(bb.min.y + 0.03, bb.max.y));
+      const d = bb.max.z - bb.min.z + margin * 2;
+      const cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
       const key = `${w.toFixed(2)}|${d.toFixed(2)}`;
       if (key !== ringKey) {
         ringKey = key;
-        const r = Math.min(0.55, w / 4, d / 4);
-        const th = 0.09;
+        const r = Math.min(0.5, w / 4, d / 4);
+        const th = 0.07;
         const outer = roundedRect(w, d, r);
         outer.holes.push(roundedRect(w - th * 2, d - th * 2, Math.max(0.02, r - th)) as unknown as THREE.Path);
         ring.geometry.dispose();
-        ring.geometry = new THREE.ShapeGeometry(outer, 12);
+        ring.geometry = new THREE.ShapeGeometry(outer, 10);
         fill.geometry.dispose();
-        fill.geometry = new THREE.ShapeGeometry(roundedRect(w - 0.02, d - 0.02, r), 12);
+        fill.geometry = new THREE.ShapeGeometry(roundedRect(w - 0.02, d - 0.02, r), 10);
       }
-      const rx = upright ? 0 : -Math.PI / 2;
-      ring.rotation.x = fill.rotation.x = rx;
       ring.position.set(cx, y, cz);
-      fill.position.set(cx, upright ? y : y - 0.005, upright ? cz - 0.005 : cz);
+      fill.position.set(cx, y - 0.004, cz);
       ring.visible = fill.visible = true;
-      // 框四角（模型坐标）→ 世界坐标，用来找连线的落点
-      if (upright) {
-        corners[0].set(cx - w / 2, y - d / 2, cz);
-        corners[1].set(cx + w / 2, y - d / 2, cz);
-        corners[2].set(cx - w / 2, y + d / 2, cz);
-        corners[3].set(cx + w / 2, y + d / 2, cz);
-      } else {
-        corners[0].set(cx - w / 2, y, cz - d / 2);
-        corners[1].set(cx + w / 2, y, cz - d / 2);
-        corners[2].set(cx - w / 2, y, cz + d / 2);
-        corners[3].set(cx + w / 2, y, cz + d / 2);
-      }
+      corners[0].set(cx - w / 2, y, cz - d / 2);
+      corners[1].set(cx + w / 2, y, cz - d / 2);
+      corners[2].set(cx - w / 2, y, cz + d / 2);
+      corners[3].set(cx + w / 2, y, cz + d / 2);
       return t;
     };
 
@@ -431,7 +549,8 @@ export function useKeyboard3D(
       const pathEl = svg.querySelector<SVGPathElement>(".hl-line")!;
       const dotEl = svg.querySelector<SVGCircleElement>(".hl-dot")!;
       const endEl = svg.querySelector<SVGCircleElement>(".hl-end")!;
-      const btn = t ? document.querySelector<HTMLElement>(`.rail [data-part="${t.part === "keys" ? "key" : t.part === "record" ? "voice" : t.part}"]`) : null;
+      const railKey = t ? (t.part === "keys" ? "key" : t.part === "record" ? "voice" : t.part) : "";
+      const btn = t ? document.querySelector<HTMLElement>(`.rail [data-part="${railKey}"]`) : null;
       if (!t || !btn) {
         svg.style.opacity = "0";
         return;
@@ -465,61 +584,72 @@ export function useKeyboard3D(
     let lcdAt = 0;
     let knobAngle = 0;
     const barColor = new THREE.Color();
+
     renderer.setAnimationLoop(() => {
       const t = clock.getElapsedTime();
       const s = stateRef.current;
 
-      // 按键按下、标签
-      keyMeshes.forEach((k, i) => {
-        const down = s.pressed.has(`k${i}`);
-        k.position.y += ((down ? keyBaseY - 0.22 : keyBaseY) - k.position.y) * 0.4;
-        const lbl = keyLabels[i];
-        const text = s.labels[i] ?? "";
-        if (lbl.text !== text) {
-          lbl.text = text;
-          paintKeyLabel(lbl.cv, i + 1, text);
-          lbl.tex.needsUpdate = true;
+      // 键帽：按下、选中、配置名称
+      for (const c of caps) {
+        const id = c.slot.idx === "rec" ? "rec" : `k${c.slot.idx}`;
+        const down = s.pressed.has(id);
+        c.group.position.y += ((down ? c.baseY - 0.22 : c.baseY) - c.group.position.y) * 0.45;
+        if (c.slot.idx !== "rec") {
+          const text = s.labels[c.slot.idx as number] ?? "";
+          if (c.text !== text) {
+            c.text = text;
+            paintLegend(c.cv, c.slot, text);
+            c.tex.needsUpdate = true;
+          }
+          const sel = s.selection.kind === "key" && s.selection.index === c.slot.idx;
+          c.mat.color.setHex(sel ? C.keycapSel : C.keycap);
         }
-        const sel = s.selection.kind === "key" && s.selection.index === i;
-        (k.material as THREE.MeshStandardMaterial).color.setHex(sel ? 0x686b73 : C.key);
-      });
-
-      // Record：按下下沉，录音时发光
-      const recDown = s.pressed.has("rec");
-      rec.position.y += ((recDown ? TOP + 0.02 : TOP + 0.16) - rec.position.y) * 0.4;
-      recMat.emissiveIntensity = s.recording ? 0.35 + Math.sin(t * 5) * 0.25 : 0;
+      }
+      // Record 键：录音时红点发光
+      const rec = caps.find((c) => c.slot.idx === "rec");
+      if (rec) {
+        rec.mat.emissive.setHex(0xff3030);
+        rec.mat.emissiveIntensity = s.recording ? 0.35 + Math.sin(t * 5) * 0.25 : 0;
+      }
 
       // 旋钮：轻轻转动，按下下沉
       knobAngle += 0.004;
       knob.rotation.y = knobAngle;
-      knob.position.y += ((s.pressed.has("knob") ? TOP + 0.06 : TOP + 0.16) - knob.position.y) * 0.4;
+      knob.position.y += ((s.pressed.has("knob") ? TOP - 0.08 : TOP) - knob.position.y) * 0.4;
 
-      // 拨杆位置
-      const lx = SL_X + (s.switchPos - 1) * (SL_W / 2 - 0.4);
-      lever.position.x += (lx - lever.position.x) * 0.25;
+      // 拨杆：三档，拨到不同档时倾角不同
+      const tilt = [-0.42, 0, 0.42][Math.max(0, Math.min(2, s.switchPos))];
+      lever.rotation.x += (tilt - lever.rotation.x) * 0.2;
 
-      // 灯条
-      if (s.light && s.light.effect !== "off") {
-        barColor.set(s.light.color);
-        const b = (s.light.brightness ?? 70) / 100;
+      // 灯条 / 键下灯
+      const lightOn = s.light && s.light.effect !== "off";
+      if (lightOn) {
+        const L = s.light!;
+        const b = Math.max(0, Math.min(100, L.brightness)) / 100;
         let k = 1;
-        if (s.light.effect === "breath") k = 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(t * 2.8));
-        else if (s.light.effect === "blink") k = Math.floor(t * 2.8) % 2 ? 0.1 : 1;
-        else if (s.light.effect === "flow") k = 0.6 + 0.4 * Math.sin(t * 6);
-        barMat.color.copy(barColor);
-        barMat.emissive.copy(barColor);
-        barMat.emissiveIntensity = 0.15 + 0.9 * b * k;
+        if (L.effect === "breath") k = 0.3 + 0.7 * (0.5 - 0.5 * Math.cos(t * 2.4));
+        else if (L.effect === "blink") k = Math.floor(t * 2.6) % 2 ? 0.08 : 1;
+        else if (L.effect === "flow") k = 0.85;
+        const gk = `${L.color}|${L.effect}`;
+        if (gk !== glowKey || L.effect === "flow") {
+          glowKey = gk;
+          paintGlow(L.color, L.effect, t);
+        }
+        glowMat.emissiveIntensity = 0.2 + 2.2 * b * k;
+        barColor.set(L.color);
+        glowLights.forEach((l, i) => {
+          l.color.copy(barColor);
+          l.intensity = (L.effect === "flow" ? 2.5 : 3.2) * b * k * (i ? 0.8 : 1);
+        });
       } else {
-        barMat.color.setHex(0x8a8a8a);
-        barMat.emissive.setHex(0x000000);
-        barMat.emissiveIntensity = 0;
+        glowMat.emissiveIntensity = 0.05;
+        glowLights.forEach((l) => (l.intensity = 0));
       }
 
       // 屏幕贴图（约 10 帧/秒）
       if (t - lcdAt > 0.1) {
         lcdAt = t;
-        const g = lcdCanvas.getContext("2d")!;
-        drawLcd(g, s.frame, t * 1000);
+        drawLcd(lcdCanvas.getContext("2d")!, s.frame, t * 1000);
         lcdTex.needsUpdate = true;
       }
 

@@ -199,7 +199,7 @@ fn blank_mode(name: &str, index: usize) -> Mode {
     Mode {
         id: template.map(|m| m.id.clone()).unwrap_or_else(|| format!("legacy-{}", index + 1)),
         name: name.into(),
-        keys: vec![Default::default(); ckp::KEY_COUNT],
+        keys: vec![Default::default(); crate::config::KEY_COUNT],
         models: template.map(|m| m.models.clone()).unwrap_or_default(),
         switch: vec![
             SwitchPosition { name: tr("只读", "Read-only").into(), color: COLOR_SAFE.into(), actions: vec![] },
@@ -223,7 +223,7 @@ fn legacy_json(v: &Value) -> Result<Imported> {
         let name = p.get("name").and_then(Value::as_str).unwrap_or(tr("未命名模式", "Unnamed mode"));
         let mut mode = blank_mode(name, pi);
         if let Some(keys) = p.get("keys").and_then(Value::as_array) {
-            for (ki, k) in keys.iter().enumerate().take(ckp::KEY_COUNT) {
+            for (ki, k) in keys.iter().enumerate().take(crate::config::KEY_COUNT) {
                 let label = k.get("label").and_then(Value::as_str).unwrap_or("").to_string();
                 let kind = k.get("type").and_then(Value::as_str).unwrap_or("none");
                 let value = k.get("value").and_then(Value::as_str).unwrap_or("");
@@ -307,7 +307,7 @@ fn legacy_ini(text: &str) -> Result<Imported> {
         let Some(mode) = config.modes.last_mut() else { continue };
         let mname = mode.name.clone();
         if let Some(n) = k.strip_prefix("key").and_then(|n| n.parse::<usize>().ok()) {
-            if !(1..=ckp::KEY_COUNT).contains(&n) {
+            if !(1..=crate::config::KEY_COUNT).contains(&n) {
                 continue;
             }
             let (body, label) = v.split_once('|').map(|(a, b)| (a, b.trim())).unwrap_or((v, ""));

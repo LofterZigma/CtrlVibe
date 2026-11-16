@@ -74,7 +74,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           {step === 0 && (
             <>
               <h1>{tr("欢迎使用 CtrlVibe", "Welcome to CtrlVibe")}</h1>
-              <p>{tr("CtrlVibe K9 是给 AI 编程工具用的小键盘：九个可编程按键、旋钮、三档拨杆、灯条、1.14 英寸彩屏，以及一个 Record 语音键。", "CtrlVibe K9 is a macro pad for AI coding tools: nine programmable keys, a knob, a three-position switch, a light bar, a 1.14\" color screen and a Record voice key.")}</p>
+              <p>{tr("CtrlVibe K9 是给 AI 编程工具用的小键盘：八个可编程按键、旋钮、三档拨杆、灯条、1.14 英寸彩屏，以及一个 Record 语音键。", "CtrlVibe K9 is a macro pad for AI coding tools: eight programmable keys, a knob, a three-position switch, a light bar, a 1.14\" color screen and a Record voice key.")}</p>
               <p>{tr("接下来两步检查系统权限，然后试一下键盘。", "The next two steps check system permissions, then you can try the keyboard.")}</p>
               <div className={`status-card ${view?.link ? "ok" : "bad"}`}>
                 <p>

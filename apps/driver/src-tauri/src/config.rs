@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_VERSION: u32 = 4;
+/// 可编程键数量（9 键帽中一个是 Record）
+pub const KEY_COUNT: usize = 8;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
@@ -244,8 +246,7 @@ fn claude_code() -> Mode {
                     MacroStep::Key { mods: vec![], key: "esc".into() },
                 ],
             }),
-            kb("文档", Action::url("https://docs.claude.com/en/docs/claude-code/overview")),
-        ],
+                    ],
         models: vec![
             model("Opus", Action::command("/model opus")),
             model("Sonnet", Action::command("/model sonnet")),
@@ -274,8 +275,7 @@ fn cursor() -> Mode {
             kb("行内编辑", Action::combo(&[Mod::Mod], "k")),
             kb("命令面板", Action::combo(&[Mod::Mod, Mod::Shift], "p")),
             kb("终端", Action::combo(&[Mod::Ctrl], "`")),
-            kb("文档", Action::url("https://docs.cursor.com")),
-        ],
+                    ],
         models: vec![
             model("Auto", Action::None),
             model("Claude Sonnet", Action::None),
@@ -304,8 +304,7 @@ fn codex() -> Mode {
             kb("压缩", Action::command("/compact")),
             kb("审批设置", Action::command("/approvals")),
             kb("查看改动", Action::command("/diff")),
-            kb("项目主页", Action::url("https://github.com/openai/codex")),
-        ],
+                    ],
         models: vec![
             model("gpt-5-codex", Action::None),
             model("gpt-5", Action::None),
@@ -366,8 +365,8 @@ impl Config {
                 m.id = format!("mode-{}", i + 1);
                 seen.insert(m.id.clone());
             }
-            m.keys.resize_with(ckp::KEY_COUNT, KeyBinding::default);
-            m.keys.truncate(ckp::KEY_COUNT);
+            m.keys.resize_with(KEY_COUNT, KeyBinding::default);
+            m.keys.truncate(KEY_COUNT);
             let defaults = [COLOR_SAFE, COLOR_ASK, COLOR_AUTO];
             while m.switch.len() < ckp::SWITCH_POSITIONS {
                 let n = m.switch.len();
@@ -663,7 +662,7 @@ mod tests {
         n.normalize();
         assert_eq!(c, n);
         for m in &c.modes {
-            assert_eq!(m.keys.len(), 9);
+            assert_eq!(m.keys.len(), 8);
             assert_eq!(m.switch.len(), 3);
         }
     }

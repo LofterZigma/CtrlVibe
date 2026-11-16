@@ -496,19 +496,28 @@ export function useKeyboard3D(
     const v = new THREE.Vector3();
     const anchor = new THREE.Vector3();
     const corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    let boxKey = "";
+    let boxCache: THREE.Box3 | null = null;
 
     const updateFrame = () => {
       const t = targetOf(stateRef.current.selection);
-      let objs: THREE.Object3D[] | null = null;
-      if (t) {
-        if (t.part === "keys" && t.key !== undefined) {
-          const c = capOf(t.key);
-          objs = c ? [c.group] : [plateMesh];
-        } else {
-          objs = parts[t.part];
+      // 框的尺寸只在切换选中项时算一次：旋钮一直在转、按键会按下，逐帧重算会让框不停放大缩小
+      const selKey = !t ? "none" : `${t.part}:${t.key ?? ""}`;
+      if (selKey !== boxKey) {
+        boxKey = selKey;
+        let objs: THREE.Object3D[] | null = null;
+        if (t) {
+          if (t.part === "keys" && t.key !== undefined) {
+            const c = capOf(t.key);
+            objs = c ? [c.group] : [plateMesh];
+          } else {
+            objs = parts[t.part];
+          }
         }
+        const b = objs ? partBox(objs) : null;
+        boxCache = b ? b.clone() : null;
       }
-      const bb = objs ? partBox(objs) : null;
+      const bb = boxCache;
       if (!bb) {
         ring.visible = fill.visible = false;
         return null;

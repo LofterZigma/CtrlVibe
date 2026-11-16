@@ -1,15 +1,17 @@
 //! 键盘连接管理：USB 优先，拔线自动切蓝牙，断线后自动重连。
 //!
-//! 传输层按 CKP 的约定按行收发 JSON。当前实现连接模拟器（本机 USB/蓝牙两个端口）；
+//! 线路上是 63 字节定长帧（参照 vico-deck 的 Vendor HID 报文）：`[命令码, 长度, 负载, XOR]`，
+//! 超过 60 字节的消息自动分片并带 CRC32。当前实现连接模拟器（本机 USB/蓝牙两个端口）；
 //! 接真实硬件时把 [`connect`] 换成 HID / BLE GATT 的实现即可，上层逻辑不变。
 
 use crate::engine::{Core, LinkHandle};
 use crate::permissions::{self, PermId};
-use ckp::{HostMsg, Link, MAX_FRAME};
+use ckp::frame::{self, Assembler, FRAME_BYTES};
+use ckp::{HostMsg, Link};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
@@ -56,7 +58,7 @@ pub async fn run(core: Arc<Core>) {
 fn start(core: &Arc<Core>, link: Link, stream: TcpStream) {
     let id = core.conn_ids.fetch_add(1, Ordering::Relaxed);
     let (read, mut write) = stream.into_split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let last_rx = Arc::new(AtomicU64::new(0));
     let born = Instant::now();
 
@@ -68,15 +70,15 @@ fn start(core: &Arc<Core>, link: Link, stream: TcpStream) {
             ping.tick().await;
             loop {
                 tokio::select! {
-                    line = rx.recv() => {
-                        let Some(line) = line else { break };
-                        if write.write_all(line.as_bytes()).await.is_err() { break; }
+                    frame_bytes = rx.recv() => {
+                        let Some(f) = frame_bytes else { break };
+                        if write_frame(&mut write, &f).await.is_err() { break; }
                     }
                     _ = ping.tick() => {
                         let quiet = born.elapsed().as_millis() as u64 - last_rx.load(Ordering::Relaxed);
                         if quiet > DEAD_AFTER.as_millis() as u64 { break; }
-                        let line = ckp::encode(&HostMsg::Ping { seq: core.next_seq() });
-                        if write.write_all(line.as_bytes()).await.is_err() { break; }
+                        let f = frame::encode_one(&HostMsg::Ping { seq: core.next_seq() });
+                        if write_frame(&mut write, &f).await.is_err() { break; }
                     }
                 }
             }
@@ -88,20 +90,24 @@ fn start(core: &Arc<Core>, link: Link, stream: TcpStream) {
     let reader = {
         let core = core.clone();
         tauri::async_runtime::spawn(async move {
-            let mut reader = BufReader::new(read);
-            let mut line = String::new();
+            let mut read = read;
+            let mut asm = Assembler::default();
+            let mut len = [0u8; 2];
             loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if line.len() > MAX_FRAME => break,
-                    Ok(_) => {
-                        last_rx.store(born.elapsed().as_millis() as u64, Ordering::Relaxed);
-                        match ckp::decode_device(&line) {
-                            Ok(msg) => core.on_device(link, msg),
-                            Err(e) => log::warn!("收到看不懂的报文：{e}"),
-                        }
-                    }
+                if read.read_exact(&mut len).await.is_err() {
+                    break;
+                }
+                let n = u16::from_be_bytes(len) as usize;
+                if n != FRAME_BYTES {
+                    break;
+                }
+                let mut buf = vec![0u8; n];
+                if read.read_exact(&mut buf).await.is_err() {
+                    break;
+                }
+                last_rx.store(born.elapsed().as_millis() as u64, Ordering::Relaxed);
+                if let Some(msg) = frame::decode_device(&mut asm, &buf) {
+                    core.on_device(link, msg);
                 }
             }
             core.link_down(id);
@@ -109,4 +115,11 @@ fn start(core: &Arc<Core>, link: Link, stream: TcpStream) {
     };
 
     core.link_up(LinkHandle { link, id, tx, tasks: vec![writer, reader] });
+}
+
+/// 一帧前面加 2 字节长度，再写出去
+async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, f: &[u8]) -> std::io::Result<()> {
+    let mut buf = (f.len() as u16).to_be_bytes().to_vec();
+    buf.extend_from_slice(f);
+    w.write_all(&buf).await
 }

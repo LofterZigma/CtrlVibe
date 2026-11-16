@@ -6,14 +6,15 @@
 //!
 //! 固件只做三件事：上报输入事件和电量、把电脑下发的屏幕和灯效交给界面显示、把同步来的配置存起来。
 
-use ckp::{Battery, DeviceMsg, DeviceProfile, HostMsg, Link, MAX_FRAME, PROTO_VERSION};
+use ckp::{Battery, DeviceMsg, DeviceProfile, HostMsg, Link, PROTO_VERSION};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use ckp::frame::{self, Assembler, FRAME_BYTES};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
@@ -25,7 +26,7 @@ const HW: &str = "rev.C";
 struct LinkSlot {
     enabled: bool,
     task: Option<JoinHandle<()>>,
-    tx: Option<mpsc::UnboundedSender<String>>,
+    tx: Option<mpsc::UnboundedSender<Vec<u8>>>,
     host: Option<String>,
     conn_id: u64,
     error: Option<String>,
@@ -148,16 +149,33 @@ fn log(app: &AppHandle, dir: &'static str, link: Link, line: &str) {
     let _ = app.emit("sim://log", LogLine { dir, link, line: line.trim_end().to_string() });
 }
 
+/// 帧内容的可读摘要：命令码 + 负载预览
+fn frame_summary(f: &[u8]) -> String {
+    let cmd = f.first().copied().unwrap_or(0);
+    let len = f.get(1).copied().unwrap_or(0) as usize;
+    let body = f.get(2..2 + len).unwrap_or(&[]);
+    let text = String::from_utf8_lossy(body);
+    if cmd == frame::FRAG {
+        format!("FRAG {text}")
+    } else {
+        format!("0x{cmd:02X} {text}")
+    }
+}
+
 /// 往指定链路发一条报文
 fn send_on(app: &AppHandle, shared: &Shared, link: Link, msg: &DeviceMsg) -> bool {
-    let line = ckp::encode(msg);
+    let frames = frame::encode(msg);
     let tx = shared.lock().unwrap().slot(link).tx.clone();
     match tx {
-        Some(tx) if tx.send(line.clone()).is_ok() => {
-            log(app, "out", link, &line);
-            true
+        Some(tx) => {
+            let mut ok = true;
+            for f in frames {
+                log(app, "out", link, &frame_summary(&f));
+                ok &= tx.send(f).is_ok();
+            }
+            ok
         }
-        _ => false,
+        None => false,
     }
 }
 
@@ -205,7 +223,7 @@ async fn run_link(app: AppHandle, shared: Shared, link: Link) {
 async fn serve(app: &AppHandle, shared: &Shared, link: Link, stream: TcpStream) {
     let _ = stream.set_nodelay(true);
     let (read, mut write) = stream.into_split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let conn_id = {
         let mut sim = shared.lock().unwrap();
         sim.next_conn += 1;
@@ -220,24 +238,25 @@ async fn serve(app: &AppHandle, shared: &Shared, link: Link, stream: TcpStream) 
     send_on(app, shared, link, &first);
     emit_state(app, shared);
 
-    let mut reader = BufReader::new(read);
-    let mut line = String::new();
+    let mut reader = read;
+    let mut asm = Assembler::default();
+    let mut frame_buf = vec![0u8; FRAME_BYTES];
     loop {
         tokio::select! {
             out = rx.recv() => {
-                let Some(out) = out else { break };
-                if write.write_all(out.as_bytes()).await.is_err() { break; }
+                let Some(f) = out else { break };
+                let mut buf = (f.len() as u16).to_be_bytes().to_vec();
+                buf.extend_from_slice(&f);
+                if write.write_all(&buf).await.is_err() { break; }
             }
-            n = reader.read_line(&mut line) => {
+            n = reader.read_exact(&mut frame_buf) => {
                 match n {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if line.len() > MAX_FRAME => break,
+                    Err(_) => break,
                     Ok(_) => {
-                        log(app, "in", link, &line);
-                        if let Ok(msg) = ckp::decode_host(&line) {
+                        log(app, "in", link, &frame_summary(&frame_buf));
+                        if let Some(msg) = frame::decode_host(&mut asm, &frame_buf) {
                             on_host(app, shared, link, msg);
                         }
-                        line.clear();
                     }
                 }
             }

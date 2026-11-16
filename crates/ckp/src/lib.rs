@@ -15,6 +15,7 @@ pub const USB_PORT: u16 = 47811;
 pub const BLE_PORT: u16 = 47812;
 /// 一条报文的最大长度。超过的报文双方都直接丢弃
 pub const MAX_FRAME: usize = 64 * 1024;
+pub mod frame;
 
 pub const KEY_COUNT: usize = 9;
 pub const SWITCH_POSITIONS: usize = 3;

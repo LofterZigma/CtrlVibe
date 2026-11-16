@@ -83,7 +83,7 @@ impl State {
 pub struct LinkHandle {
     pub link: Link,
     pub id: u64,
-    pub tx: mpsc::UnboundedSender<String>,
+    pub tx: mpsc::UnboundedSender<Vec<u8>>,
     pub tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
 }
 
@@ -182,10 +182,11 @@ impl Core {
 
     // ———————————————————— 发给键盘 ————————————————————
 
+    /// 发一条消息：超过 60 字节的会自动分成多帧
     pub fn send(&self, msg: &HostMsg) -> bool {
-        let line = ckp::encode(msg);
+        let frames = ckp::frame::encode(msg);
         match self.conn.lock().unwrap().as_ref() {
-            Some(h) => h.tx.send(line).is_ok(),
+            Some(h) => frames.into_iter().all(|f| h.tx.send(f).is_ok()),
             None => false,
         }
     }

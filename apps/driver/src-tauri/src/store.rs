@@ -81,4 +81,8 @@ impl Store {
     pub fn save_runtime(&self, r: &Runtime) {
         self.write("runtime.json", r)
     }
+    /// 导入的宠物目录：<配置目录>/pets/<id>/
+    pub fn pets_dir(&self) -> PathBuf {
+        self.dir.join("pets")
+    }
 }

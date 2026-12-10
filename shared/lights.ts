@@ -2,11 +2,19 @@
 
 import type { LightCmd } from "./protocol";
 
+/** 键盘灯珠是 WS2812：红绿蓝各 8 位（24 位色），没有白光灯芯。 */
+export const LED_CHANNEL_MAX = 255;
+
+/**
+ * 解析 `#rrggbb`（也接受 `#rgb`）。解析失败返回黑色，和固件一致：
+ * 固件收到无法解析的颜色会把灯全部熄灭，预览不应显示成别的颜色。
+ */
 export function hexToRgb(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return [255, 255, 255];
-  const n = parseInt(m[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  let h = hex.trim().replace(/^#/, "");
+  if (/^[0-9a-f]{3}$/i.test(h)) h = [...h].map((c) => c + c).join("");
+  if (!/^[0-9a-f]{6}$/i.test(h)) return [0, 0, 0];
+  const n = parseInt(h, 16);
+  return [(n >> 16) & LED_CHANNEL_MAX, (n >> 8) & LED_CHANNEL_MAX, n & LED_CHANNEL_MAX];
 }
 
 /** 返回 0–1 的亮度系数 */

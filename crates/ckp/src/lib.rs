@@ -100,6 +100,12 @@ pub enum HostMsg {
     /// 同步：把配置写进键盘存储
     Config { seq: u32, rev: u32, profile: DeviceProfile },
     Ping { seq: u32 },
+    /// 自定义标志：24×24 RGB565（小端）的 base64。id 是内容哈希，和 Screen 里的 iconId 对应
+    Icon { seq: u32, id: u32, w: u8, h: u8, data: String },
+    /// 宠物动画帧：电脑缩放到设备尺寸后，每帧 RGB565（小端）的 base64。
+    /// slot 是全局帧号（0 起，按 9 行顺序排），frames 是这次一共要发几帧；
+    /// total 为 1 的那一帧表示这批传输的第一帧，键盘收到后会清空旧帧。
+    Pet { seq: u32, slot: u16, frames: u16, w: u8, h: u8, data: String },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -110,6 +116,9 @@ pub struct ScreenFrame {
     pub bottom: ScreenBottom,
     /// 背光 0–100
     pub brightness: u8,
+    /// 屏幕固定文案的语言："zh" 或 "en"。旧版本不带这个字段，按中文处理
+    #[serde(default)]
+    pub lang: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -132,7 +141,33 @@ pub struct ScreenMid {
     pub perm_color: String,
     /// 旋钮进入模型选择时为 true，屏幕把模型名高亮
     pub model_select: bool,
+    /// 模式名左侧的标志：内置 / 不显示 / 自定义图片
+    #[serde(default)]
+    pub logo: Logo,
+    /// 自定义图片的编号（内容哈希）；键盘用它判断手里的图是不是这一张，0 表示没有
+    #[serde(default)]
+    pub icon_id: u32,
+    /// 自定义图片本身（RGB565 的 base64），只在驱动发给自己界面的那份里带，不发给键盘
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
+
+/// 模式名左侧小标志的显示方式
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Logo {
+    /// 按工具名画内置图标（Claude / Cursor / Codex / 圆点）
+    #[default]
+    Builtin,
+    /// 不画标志，模式名靠左
+    None,
+    /// 用户上传的 24×24 图片
+    Custom,
+}
+
+/// 自定义标志的边长（像素）与 RGB565 字节数
+pub const ICON_SIDE: usize = 24;
+pub const ICON_BYTES: usize = ICON_SIDE * ICON_SIDE * 2;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -160,6 +195,16 @@ pub struct ScreenBottom {
     pub status: TaskStatus,
     /// 处理状态说明或错误提示
     pub message: String,
+    /// 额度进度条（最多两条）：标签 + 剩余百分比 0–100。标签为空表示不画。
+    /// 旧固件不认这些字段，仍显示 message 里的文字
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bar_a: String,
+    #[serde(default)]
+    pub bar_a_pct: u8,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bar_b: String,
+    #[serde(default)]
+    pub bar_b_pct: u8,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]

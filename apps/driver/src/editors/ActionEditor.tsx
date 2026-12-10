@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { useApp } from "../state";
 import { tr } from "../i18n";
+import { Select } from "../components/Select";
 
 const MODS: Mod[] = ["mod", "ctrl", "shift", "alt", "meta"];
 
@@ -111,7 +112,7 @@ function MacroEditor({ steps, onChange }: { steps: MacroStep[]; onChange: (s: Ma
       {steps.map((s, i) => (
         <div className="macro-step" key={i}>
           <span className="step-no">{i + 1}</span>
-          <select
+          <Select
             value={s.type}
             onChange={(e) => {
               const t = e.target.value as MacroStep["type"];
@@ -121,7 +122,7 @@ function MacroEditor({ steps, onChange }: { steps: MacroStep[]; onChange: (s: Ma
             <option value="key">{tr("按键", "Keys")}</option>
             <option value="text">{tr("输入文字", "Type text")}</option>
             <option value="delay">{tr("等待", "Wait")}</option>
-          </select>
+          </Select>
           {s.type === "key" && (
             <KeyCapture mods={s.mods} keyValue={s.key} allowMods onChange={(mods, key) => set(i, { type: "key", mods, key })} />
           )}

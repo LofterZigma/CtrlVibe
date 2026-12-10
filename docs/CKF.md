@@ -16,6 +16,7 @@ JSON，导出时生成：
 }
 ```
 
+- 每个模式有 `logo`（`builtin` / `none` / `custom`，缺省 `builtin`）和 `icon`（24×24 RGB565 小端的 base64，`logo` 为 `custom` 时使用，缺省空）。旧文件没有这两个字段，导入后按内置标志处理。
 - 不含任何密钥。导入后需要重新填写模型密钥、重新登录云整理。
 - `config` 导入后进入草稿，点「同步」后生效；`voice`、`polish` 属于软件设置，导入后立即生效。
 - 导出再导入后配置逐项相同（有单元测试 `ckf::tests::export_import_round_trip_keeps_behavior`）。

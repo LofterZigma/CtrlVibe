@@ -11,12 +11,20 @@ use crate::voice::{Phase, Voice};
 use ckp::{Battery, DeviceMsg, HostMsg, LightCmd, LightState, Link, ScreenFrame, TaskStatus};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot, Notify};
 use crate::i18n::tr;
+
+/// 键盘端宠物的尺寸，必须和固件 ckp_link.h 里的 PET_W / PET_H 一致
+const PET_W: u32 = 76;
+const PET_H: u32 = 76;
+/// 每块负载：53 字节数据 + 8 字节头
+const PET_HDR: usize = 8;
+const PET_CHUNK: usize = 53;
+const PET_FLAG_LAST: u8 = 0x80;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +71,8 @@ pub struct State {
     pub held: HashMap<u8, Action>,
     pub last_frame: Option<ScreenFrame>,
     pub last_light: Option<LightCmd>,
+    /// 已经发给键盘的自定义图标编号；连接重建或强制刷新时清空，会重发
+    pub icon_sent: Option<u32>,
     pub device_rev_ok: bool,
 }
 
@@ -82,6 +92,8 @@ impl State {
 
 pub struct LinkHandle {
     pub link: Link,
+    /// 设备标识：usb:COM16、ble:<外设 id>、sim:usb、sim:ble
+    pub key: String,
     pub id: u64,
     pub tx: mpsc::UnboundedSender<Vec<u8>>,
     pub tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
@@ -93,9 +105,15 @@ pub struct Core {
     pub store: Store,
     pub st: Mutex<State>,
     pub conn: Mutex<Option<LinkHandle>>,
+    /// 用户在设备列表里指定要连的设备；None 表示自动选（USB 优先）
+    pub target: Mutex<Option<String>>,
     pub wake: Notify,
     seq: AtomicU32,
     pub conn_ids: AtomicU64,
+    /// 正在刷固件：设备循环暂停探测 USB，把串口让给 esptool
+    pub flashing: AtomicBool,
+    /// 已经给当前连接推送过的宠物 id；换了连接或换了宠物要重推
+    pet_sent: Mutex<Option<(u64, String)>>,
     pending: Mutex<HashMap<u32, oneshot::Sender<Result<(), String>>>>,
 }
 
@@ -161,6 +179,7 @@ impl Core {
             held: HashMap::new(),
             last_frame: None,
             last_light: None,
+            icon_sent: None,
             device_rev_ok: false,
         };
         Arc::new(Core {
@@ -169,9 +188,12 @@ impl Core {
             store,
             st: Mutex::new(st),
             conn: Mutex::new(None),
+            target: Mutex::new(None),
             wake: Notify::new(),
             seq: AtomicU32::new(1),
             conn_ids: AtomicU64::new(1),
+            flashing: AtomicBool::new(false),
+            pet_sent: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
         })
     }
@@ -222,7 +244,7 @@ impl Core {
             device: st.device.clone(),
             battery: st.battery,
             switch_pos: st.switch_pos,
-            switch_name: mode.and_then(|m| m.switch.get(st.switch_pos as usize)).map(|s| s.name.clone()).unwrap_or_default(),
+            switch_name: mode.and_then(|m| m.switch.get(st.switch_pos as usize)).map(|s| crate::i18n::switch_label(&s.name)).unwrap_or_default(),
             active_mode: mode.map(|m| m.id.clone()).unwrap_or_default(),
             active_model: mode.and_then(|m| m.models.get(st.model_index())).map(|m| m.name.clone()).unwrap_or_default(),
             knob_level: st.knob_level,
@@ -255,14 +277,21 @@ impl Core {
             chrono::Local::now().format("%I:%M %p").to_string()
         };
         let editing = st.control == Control::Editing;
+        let custom = mode.filter(|m| m.logo == ckp::Logo::Custom).and_then(|m| crate::config::icon_bytes(&m.icon));
+        // 空闲且没有别的提示时，最下面一行按模板显示；选了剩余额度就附带进度条
+        let idle_line = !editing && st.voice.message.is_empty() && st.voice.status == TaskStatus::Idle && st.voice.phase == Phase::Idle;
+        let bars = if idle_line { crate::usage::bars(&cfg.screen) } else { Vec::new() };
         let frame = ScreenFrame {
             top: ckp::ScreenTop { link: Some(link), battery: st.battery.level, charging: st.battery.charging, time },
             mid: ckp::ScreenMid {
                 tool: mode.map(|m| m.name.clone()).unwrap_or_default(),
                 model: mode.and_then(|m| m.models.get(st.model_index())).map(|m| m.name.clone()).unwrap_or_default(),
-                perm: pos.map(|p| p.name.clone()).unwrap_or_default(),
+                perm: pos.map(|p| crate::i18n::switch_label(&p.name)).unwrap_or_default(),
                 perm_color: pos.map(|p| p.color.clone()).unwrap_or_default(),
                 model_select: st.knob_level == KnobLevel::Model,
+                logo: if custom.is_some() { ckp::Logo::Custom } else if mode.is_some_and(|m| m.logo == ckp::Logo::None) { ckp::Logo::None } else { ckp::Logo::Builtin },
+                icon_id: custom.as_ref().map(|r| crate::config::icon_id(r)).unwrap_or(0),
+                icon: if custom.is_some() { mode.map(|m| m.icon.clone()).unwrap_or_default() } else { String::new() },
             },
             bottom: ckp::ScreenBottom {
                 rec: if st.voice.phase == Phase::Recording { ckp::RecState::Recording } else { ckp::RecState::Idle },
@@ -270,11 +299,19 @@ impl Core {
                 status: st.voice.status,
                 message: if editing && st.voice.status == TaskStatus::Idle {
                     tr("界面编辑中 · 按键不执行", "Editing · keys paused").into()
+                } else if idle_line {
+                    // 按设置的模板显示（Record 模板返回空，键盘显示「Record 待命」）
+                    crate::usage::line(&cfg.screen)
                 } else {
                     st.voice.message.clone()
                 },
+                bar_a: bars.first().map(|b| b.0.clone()).unwrap_or_default(),
+                bar_a_pct: bars.first().map_or(0, |b| b.1),
+                bar_b: bars.get(1).map(|b| b.0.clone()).unwrap_or_default(),
+                bar_b_pct: bars.get(1).map_or(0, |b| b.1),
             },
             brightness: cfg.screen.brightness,
+            lang: tr("zh", "en").into(),
         };
 
         let lights = &cfg.lights;
@@ -303,6 +340,78 @@ impl Core {
         (Some(frame), Some(light))
     }
 
+    /// 自定义宠物：选中的宠物还没推给当前连接就推一次。
+    /// 整套帧要发十几秒，放到后台任务里做，不阻塞界面刷新。
+    fn send_pet_if_needed(self: &Arc<Self>) {
+        let (pet_id, conn_id) = {
+            let st = self.st.lock().unwrap();
+            let conn = self.conn.lock().unwrap().as_ref().map(|h| h.id);
+            (st.draft.screen.pet_id.clone(), conn)
+        };
+        let Some(conn_id) = conn_id else { return };
+        if pet_id.is_empty() {
+            return;
+        }
+        if self.pet_sent.lock().unwrap().as_ref() == Some(&(conn_id, pet_id.clone())) {
+            return;
+        }
+        let core = self.clone();
+        let dir = self.store.pets_dir();
+        tauri::async_runtime::spawn(async move {
+            core.push_pet(dir, pet_id, conn_id).await;
+        });
+    }
+
+    /// 把宠物的每一帧拆成小块发出去。每帧之间等键盘确认，避免灌爆 USB 发送缓冲。
+    async fn push_pet(&self, dir: std::path::PathBuf, pet_id: String, conn_id: u64) {
+        let frames = match tauri::async_runtime::spawn_blocking({
+            let id = pet_id.clone();
+            move || crate::pet::device_frames(&dir, &id, PET_W, PET_H)
+        })
+        .await
+        {
+            Ok(Ok(f)) if !f.is_empty() => f,
+            _ => return,
+        };
+        for (slot, bytes) in frames.iter().enumerate() {
+            let (tx, live) = match self.conn.lock().unwrap().as_ref() {
+                Some(h) => (h.tx.clone(), h.id == conn_id),
+                None => return,
+            };
+            if !live {
+                return;
+            }
+            let chunks: Vec<&[u8]> = bytes.chunks(PET_CHUNK).collect();
+            let seq = self.next_seq();
+            for (i, chunk) in chunks.iter().enumerate() {
+                let mut p = Vec::with_capacity(PET_HDR + PET_CHUNK);
+                p.extend_from_slice(&(slot as u16).to_le_bytes());
+                p.extend_from_slice(&seq.to_le_bytes());
+                p.push(if i + 1 == chunks.len() { PET_FLAG_LAST } else { 0 });
+                p.extend_from_slice(chunk);
+                if tx.send(ckp::frame::raw_frame(0x46, &p)).is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        *self.pet_sent.lock().unwrap() = Some((conn_id, pet_id));
+    }
+
+    /// 自定义图标键盘还没有的话先发过去，再发引用它的屏幕帧
+    fn send_icon_if_needed(&self, f: &ScreenFrame) {
+        let id = f.mid.icon_id;
+        if id == 0 || f.mid.icon.is_empty() {
+            return;
+        }
+        if self.st.lock().unwrap().icon_sent == Some(id) {
+            return;
+        }
+        let msg = HostMsg::Icon { seq: self.next_seq(), id, w: ckp::ICON_SIDE as u8, h: ckp::ICON_SIDE as u8, data: f.mid.icon.clone() };
+        if self.send(&msg) {
+            self.st.lock().unwrap().icon_sent = Some(id);
+        }
+    }
     /// 状态有变化后调用：内容和上次不同才下发
     pub fn refresh(&self) {
         self.refresh_inner(false)
@@ -328,7 +437,11 @@ impl Core {
         };
         if frame_changed {
             if let Some(f) = &frame {
-                self.send(&HostMsg::Screen { seq: self.next_seq(), frame: f.clone() });
+                self.send_icon_if_needed(f);
+                // 图片本身只给界面用，键盘靠 iconId 去找之前收到的那张
+                let mut for_device = f.clone();
+                for_device.mid.icon.clear();
+                self.send(&HostMsg::Screen { seq: self.next_seq(), frame: for_device });
             }
             let _ = self.app.emit("core://screen", frame);
         }
@@ -401,6 +514,10 @@ impl Core {
         self.conn.lock().unwrap().as_ref().map(|h| h.link)
     }
 
+    pub fn current_key(&self) -> Option<String> {
+        self.conn.lock().unwrap().as_ref().map(|h| h.key.clone())
+    }
+
     pub fn disconnect(&self) {
         let id = self.conn.lock().unwrap().as_ref().map(|h| h.id);
         if let Some(id) = id {
@@ -416,6 +533,7 @@ impl Core {
                 let need_write = {
                     let mut st = self.st.lock().unwrap();
                     st.link = Some(link);
+                    st.icon_sent = None;
                     st.battery = battery;
                     st.switch_pos = switch_pos.min(2);
                     st.device = Some(DeviceInfo { device_id, model: model.clone(), fw, hw, config_rev, connected_at: now_string() });
@@ -432,6 +550,8 @@ impl Core {
                 }
                 self.refresh_force();
                 self.emit_state();
+                // 每次连上键盘都确认一遍宠物帧是否已到位（换了宠物或换了键盘都要重推）
+                self.send_pet_if_needed();
             }
             DeviceMsg::Ack { seq, ok, error } => {
                 if let Some(tx) = self.pending.lock().unwrap().remove(&seq) {
@@ -455,8 +575,19 @@ impl Core {
             DeviceMsg::Switch { pos } => {
                 let actions = {
                     let mut st = self.st.lock().unwrap();
+                    let prev = st.switch_pos;
                     st.switch_pos = pos.min(2);
-                    st.active_mode().and_then(|m| m.switch.get(pos as usize)).map(|p| p.actions.clone()).unwrap_or_default()
+                    let cur = st.switch_pos;
+                    let is_claude = st.active_mode().is_some_and(|m| m.id == "claude-code");
+                    let mut acts = st.active_mode().and_then(|m| m.switch.get(cur as usize)).map(|p| p.actions.clone()).unwrap_or_default();
+                    // Claude Code 的权限模式只能用 Shift+Tab 循环切换（询问→自动→只读→询问），
+                    // 所以按“上一挡到这一挡”的步数发送对应次数。挡位自己配了动作时以配置为准。
+                    if is_claude && acts.is_empty() {
+                        for _ in 0..((cur + 3 - prev) % 3) {
+                            acts.push(crate::config::Action::combo(&[crate::config::Mod::Shift], "tab"));
+                        }
+                    }
+                    acts
                 };
                 if !editing && self.can_inject() {
                     let me = self.clone();

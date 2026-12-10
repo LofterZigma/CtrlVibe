@@ -14,10 +14,38 @@ export type LightEffect = "solid" | "breath" | "blink" | "flow" | "off";
 
 export interface ScreenFrame {
   top: { link: Link | null; battery: number; charging: boolean; time: string };
-  mid: { tool: string; model: string; perm: string; permColor: string; modelSelect: boolean };
-  bottom: { rec: RecState; recSecs: number; status: TaskStatus; message: string };
+  mid: {
+    tool: string;
+    model: string;
+    perm: string;
+    permColor: string;
+    modelSelect: boolean;
+    /** 模式名左侧的标志：builtin 按工具名画内置图标，none 不画，custom 用上传的图片 */
+    logo?: Logo;
+    /** 自定义图片的编号（内容哈希） */
+    iconId?: number;
+    /** 自定义图片：24×24 RGB565 小端字节的 base64。只给界面和模拟器用 */
+    icon?: string;
+  };
+  bottom: {
+    rec: RecState;
+    recSecs: number;
+    status: TaskStatus;
+    message: string;
+    /** 额度进度条（最多两条）：标签为空或缺省表示不画；百分比是剩余量 0–100 */
+    barA?: string;
+    barAPct?: number;
+    barB?: string;
+    barBPct?: number;
+  };
   brightness: number;
+  /** 屏幕固定文案的语言，缺省按中文 */
+  lang?: "zh" | "en";
 }
+
+export type Logo = "builtin" | "none" | "custom";
+/** 自定义图标的边长（像素） */
+export const ICON_SIDE = 24;
 
 export interface LightCmd {
   state: LightState;

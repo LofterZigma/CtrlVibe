@@ -6,7 +6,9 @@
 
 - 一行一条 JSON，UTF-8，以 `\n` 结尾；单条不超过 64 KB，超长直接断开。
 - 字段名用 camelCase，报文类型写在 `t` 字段。
-- 真实硬件：USB 走 HID 厂商自定义报告，蓝牙走 BLE GATT 特征值，两者都把同样的字节流切片传输。
+- 真实硬件：USB 走 CDC 串口，蓝牙走 BLE GATT，两者传输同样的字节流（每帧 2 字节长度头 + 63 字节帧）。
+  - 蓝牙服务 `c7b1a000-3f2e-4c1a-9d52-9b6a0e4f1000`，里面两个特征值：`…a001` 写入（电脑→键盘，可任意切片），`…a002` 通知（键盘→电脑，按 MTU-3 切片）。
+  - 键盘在拨杆打到蓝牙档时才广播；这条服务和 HID 键盘挂在同一个 BLE 服务器上，电脑需要已配对「9-Keyboard」。固件加服务后，Windows 可能缓存旧的服务表，需要在系统设置里删除再重新配对一次。
 - 模拟器：用本机端口代替两条物理链路。
 
 | 链路 | 模拟端口 | 何时可连 |
@@ -39,6 +41,7 @@
 | `light` | seq, light{state, color, effect, brightness} | 灯效 |
 | `config` | seq, rev, profile | 同步：写进键盘存储 |
 | `ping` | seq | |
+| `icon` | seq, id, w, h, data | 自定义模式标志，命令码 0x45。见下 |
 
 ### 屏幕 frame
 
@@ -52,6 +55,17 @@
   "brightness": 80
 }
 ```
+
+`mid.logo` 控制模式名左侧的小标志：`builtin`（默认，按工具名画内置图标）、`none`（不画，名字靠左）、`custom`（用户上传的图片）。缺省按 `builtin`。
+
+### 自定义标志（icon，0x45）
+
+`{"t":"icon","seq":9,"id":123456,"w":24,"h":24,"data":"<base64>"}`
+
+- 图片固定 24×24，RGB565 小端，1152 字节，base64 后 1536 字符。整条报文约 1.7 KB，走 0xE0 分片（约 33 帧）。
+- `id` 是像素内容的 FNV-1a 哈希（不为 0）。`screen.mid.iconId` 引用它。键盘手里的图编号与 `iconId` 一致才显示图片，否则先画内置图标，图片到了再重画。
+- 驱动只在图片变化或键盘（重新）握手后发一次，不随每帧 screen 重发。`screen.mid.icon`（base64）只给驱动自己的界面和模拟器用，发往键盘的 screen 里没有这个字段。
+- 键盘解码后长度不是 1152、`w`/`h` 不是 24 或 `id` 为 0 时，应答 `ok:false`，保留旧图。
 
 `status` 取值 `idle | processing | done | error`。绘制代码在 `shared/lcd.ts`，模拟器和驱动的预览共用。
 
@@ -67,4 +81,4 @@
 
 ## 接入真实硬件
 
-上层逻辑只依赖「按行收发 CKP 报文」。在 `apps/driver/src-tauri/src/device.rs` 里把 `connect()` 换成 HID / BLE 的实现（例如 `hidapi`、`btleplug`），返回一个能按字节读写的流即可。
+上层逻辑只依赖「按行收发 CKP 报文」。USB 串口在 `device.rs::open_keyboard`，蓝牙在 `ble.rs`（`btleplug`），都返回一条能按字节读写的流交给 `device::start`。

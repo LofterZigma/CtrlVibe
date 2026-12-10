@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, errText, type Imported, type Settings, type Slot } from "../api";
 import { useApp } from "../state";
 import { tr } from "../i18n";
+import { Select } from "./Select";
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -86,7 +87,7 @@ export function AccountModal({ onClose }: { onClose: () => void }) {
       </p>
       <div className="row">
         <span className="label">{tr("服务商", "Provider")}</span>
-        <select
+        <Select
           value={POLISH_VENDORS.some((v) => v.name === vendor) ? vendor : tr("自定义", "Custom")}
           onChange={(e) => {
             const v = POLISH_VENDORS.find((x) => x.name === e.target.value)!;
@@ -100,7 +101,7 @@ export function AccountModal({ onClose }: { onClose: () => void }) {
           {POLISH_VENDORS.map((v) => (
             <option key={v.name}>{v.name}</option>
           ))}
-        </select>
+        </Select>
       </div>
       <div className="row">
         <span className="label">{tr("接口地址", "Base URL")}</span>
@@ -233,10 +234,10 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
           </p>
           <div className="row">
             <span className="label">{tr("输入法", "Input method")}</span>
-            <select value={v.ime.app} onChange={(e) => setV({ ime: { ...v.ime, app: e.target.value as "wechat" | "doubao" } })}>
+            <Select value={v.ime.app} onChange={(e) => setV({ ime: { ...v.ime, app: e.target.value as "wechat" | "doubao" } })}>
               <option value="wechat">{tr("微信输入法", "WeChat IME")}</option>
               <option value="doubao">{tr("豆包输入法", "Doubao IME")}</option>
-            </select>
+            </Select>
           </div>
           <div className="row">
             <span className="label">{tr("整理快捷键", "Polish shortcut")}</span>
@@ -270,7 +271,7 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
               <p className="hint">{tr("录音直接发给能收音频的模型，一步出成品文字。需要该服务的密钥。直出失败时，若也配置了转写服务，会写入原始转写。", "The recording goes straight to an audio-capable model that returns finished text. Needs that service's key. If it fails and a transcription service is set up, the raw transcript is typed.")}</p>
               <div className="row">
                 <span className="label">{tr("服务", "Service")}</span>
-                <select
+                <Select
                   value={NATIVE_PRESETS.find((p) => p.baseUrl === v.native.baseUrl)?.name ?? ""}
                   onChange={(e) => {
                     const p = NATIVE_PRESETS.find((x) => x.name === e.target.value);
@@ -281,11 +282,11 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
                   {NATIVE_PRESETS.map((p) => (
                     <option key={p.name}>{p.name}</option>
                   ))}
-                </select>
-                <select value={v.native.provider} onChange={(e) => setV({ native: { ...v.native, provider: e.target.value as "gemini" | "openaiAudio" } })}>
+                </Select>
+                <Select value={v.native.provider} onChange={(e) => setV({ native: { ...v.native, provider: e.target.value as "gemini" | "openaiAudio" } })}>
                   <option value="gemini">{tr("Gemini 接口", "Gemini API")}</option>
                   <option value="openaiAudio">{tr("OpenAI 兼容音频接口", "OpenAI-compatible audio API")}</option>
-                </select>
+                </Select>
               </div>
               <div className="row">
                 <span className="label">{tr("接口地址", "Base URL")}</span>
@@ -304,7 +305,7 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
               {v.method === "hybrid" && <p className="hint">{tr("录音先发给转写服务（OpenAI 兼容的 /audio/transcriptions）得到原文，再交给「云整理」的文字模型整理。", "The recording goes to a transcription service (OpenAI-compatible /audio/transcriptions), then the text is polished by the cloud polish model.")}</p>}
               <div className="row">
                 <span className="label">{tr("转写服务", "Transcription")}</span>
-                <select
+                <Select
                   value={ASR_PRESETS.find((p) => p.baseUrl === v.asr.baseUrl && p.model === v.asr.model)?.name ?? ""}
                   onChange={(e) => {
                     const p = ASR_PRESETS.find((x) => x.name === e.target.value);
@@ -315,7 +316,7 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
                   {ASR_PRESETS.map((p) => (
                     <option key={p.name}>{p.name}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="row">
                 <span className="label">{tr("接口地址", "Base URL")}</span>

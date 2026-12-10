@@ -21,6 +21,17 @@ pub fn tr(zh: &'static str, en_text: &'static str) -> &'static str {
     }
 }
 
+/// 拨杆档位名的显示形式。出厂的三个默认名（只读/询问/自动）随语言显示，用户改过的名字原样返回
+pub fn switch_label(name: &str) -> String {
+    const DEFAULTS: [(&str, &str); 3] = [("只读", "Read-only"), ("询问", "Ask"), ("自动", "Auto")];
+    for (zh, en_text) in DEFAULTS {
+        if name == zh || name == en_text {
+            return if en() { en_text } else { zh }.to_string();
+        }
+    }
+    name.to_string()
+}
+
 /// 双语版 format!：`t!("中文 {x}", "English {x}", 参数…)`
 #[macro_export]
 macro_rules! t {

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Battery, LightCmd, LightEffect, LightState, Link, ScreenFrame, TaskStatus } from "@shared/protocol";
+import type { Battery, LightCmd, LightEffect, LightState, Link, Logo, ScreenFrame, TaskStatus } from "@shared/protocol";
 import { tr } from "./i18n";
 
 // —— 配置（与 src-tauri/src/config.rs 对应） ——
@@ -43,6 +43,10 @@ export interface Mode {
   switch: SwitchPosition[];
   voiceRoute: VoiceRoute;
   onActivate: Action;
+  /** 小屏幕上模式名左侧的标志：内置 / 不显示 / 自定义图片 */
+  logo: Logo;
+  /** 自定义图片：24×24 RGB565 小端字节的 base64，空表示没有 */
+  icon: string;
 }
 export interface KnobConfig {
   rotate: "aiTool" | "custom";
@@ -65,9 +69,16 @@ export interface LightsConfig {
   recording: LightStyle;
   lowBattery: LightStyle;
 }
+/** 屏幕最下面一行空闲时显示什么（与 config.rs 的 BottomLine 对应） */
+export type BottomLine = "record" | "codexQuota" | "codexUsage" | "claudeUsage" | "custom";
 export interface ScreenConfig {
   brightness: number;
   clock24h: boolean;
+  bottom: BottomLine;
+  /** bottom 为 custom 时的文字，可用 {codex5h} {codexWeek} {codexReset} {codexToday} {claudeToday} */
+  bottomText: string;
+  /** 键盘右下角用哪只自定义宠物（pets/<id>）；空表示用固件自带的小宠物 */
+  petId?: string;
 }
 export interface Config {
   version: number;
@@ -154,12 +165,59 @@ export interface Imported {
 
 export type Slot = "native" | "asr" | "polish";
 
+/** Codex 宠物的动画状态（官方 animation-rows.md），行号固定 */
+export type PetStateName =
+  | "idle"
+  | "running-right"
+  | "running-left"
+  | "waving"
+  | "jumping"
+  | "failed"
+  | "waiting"
+  | "running"
+  | "review";
+
+export interface PetState {
+  name: PetStateName;
+  row: number;
+  frames: number;
+  /** 每帧时长，长度等于 frames */
+  durationsMs: number[];
+}
+
+/** 已导入的宠物（与 src-tauri/src/pet.rs 的 PetInfo 对应）。图集固定 8 列 × 11 行，每格 192×208 */
+export interface PetInfo {
+  id: string;
+  name: string;
+  description: string;
+  cellW: number;
+  cellH: number;
+  cols: number;
+  rows: number;
+  states: PetState[];
+  /** 规整时修正过的问题（缩放过、没用到的格子有残留等） */
+  warnings: string[];
+  importedAt: string;
+  /** 只在解析预览时有：缩小后的图集（data URL） */
+  preview?: string;
+}
+
 export type DeviceInput =
   | { t: "key"; id: number; down: boolean }
   | { t: "record"; down: boolean }
   | { t: "knob"; delta: number }
   | { t: "knobPress"; down: boolean }
   | { t: "switch"; pos: number };
+
+/** 识别到的键盘（与 src-tauri/src/device.rs 的 DeviceEntry 对应） */
+export interface DeviceEntry {
+  /** usb:COM16、ble:<外设 id>、sim:usb、sim:ble */
+  key: string;
+  link: Link;
+  name: string;
+  detail: string;
+  connected: boolean;
+}
 
 export const api = {
   view: () => invoke<View>("get_view"),
@@ -171,6 +229,10 @@ export const api = {
   setActiveMode: (id: string) => invoke<void>("set_active_mode", { id }),
   setEditing: (editing: boolean) => invoke<void>("set_editing", { editing }),
   reconnect: () => invoke<void>("reconnect"),
+  /** scanBle 为 true 时会扫约 3 秒蓝牙 */
+  deviceList: (scanBle: boolean) => invoke<DeviceEntry[]>("device_list", { scanBle }),
+  /** key 传 null 回到自动选择（USB 优先） */
+  connectDevice: (key: string | null) => invoke<void>("connect_device", { key }),
   exportConfig: (path: string) => invoke<void>("export_config", { path }),
   importPreview: (path: string) => invoke<Imported>("import_preview", { path }),
   importApply: (path: string) => invoke<number>("import_apply", { path }),
@@ -190,7 +252,37 @@ export const api = {
   finishOnboarding: () => invoke<void>("finish_onboarding"),
   quit: () => invoke<void>("quit_app"),
   platform: () => invoke<"windows" | "macos" | "linux">("platform"),
+  petInspect: (path: string) => invoke<PetInfo>("pet_inspect", { path }),
+  petImport: (path: string) => invoke<PetInfo>("pet_import", { path }),
+  petList: () => invoke<PetInfo[]>("pet_list"),
+  petSheet: (id: string) => invoke<string>("pet_sheet", { id }),
+  petDelete: (id: string) => invoke<void>("pet_delete", { id }),
+  petCodexList: () => invoke<string[]>("pet_codex_list"),
+  flashPlan: (path: string) => invoke<FlashPlan>("flash_plan", { path }),
+  flashRun: (path: string, mode: FlashMode) => invoke<void>("flash_run", { path, mode }),
 };
+
+// —— 开发者：刷本地固件（与 src-tauri/src/flash.rs 对应） ——
+
+export type FlashMode = "fast" | "safe";
+export interface FlashPart {
+  name: string;
+  offset: number;
+  path: string;
+  size: number;
+}
+export interface FlashPlan {
+  parts: FlashPart[];
+  port: string | null;
+  python: string | null;
+  esptool: string | null;
+  /** 非空时不能开始刷写 */
+  problems: string[];
+}
+export interface FlashProgress {
+  percent: number;
+  line: string;
+}
 
 export function errText(e: unknown): string {
   if (typeof e === "string") return e;

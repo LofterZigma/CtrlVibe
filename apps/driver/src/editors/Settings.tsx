@@ -1,5 +1,8 @@
 import { applyTheme, LANG, setLang, tr, type Lang, type Theme } from "../i18n";
 import { useApp } from "../state";
+import { Select } from "../components/Select";
+import { DeveloperSection } from "./Developer";
+import { PetSection } from "./Pets";
 
 const LANGS: { id: Lang; label: string }[] = [
   { id: "zh", label: "简体中文" },
@@ -30,13 +33,13 @@ export function SettingsPage({ children }: { children?: React.ReactNode }) {
           <b>{tr("语言", "Language")}</b>
           <p className="hint">{tr("界面、键盘屏幕和提示信息使用的语言。切换后界面会重新加载。", "Language for the app, the keyboard screen and messages. The window reloads after switching.")}</p>
         </div>
-        <select value={ui.language} onChange={(e) => changeLang(e.target.value as Lang)}>
+        <Select value={ui.language} onChange={(e) => changeLang(e.target.value as Lang)}>
           {LANGS.map((l) => (
             <option key={l.id} value={l.id}>
               {l.label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       <div className="setting">
@@ -58,6 +61,8 @@ export function SettingsPage({ children }: { children?: React.ReactNode }) {
           ))}
         </div>
       </div>
+      <PetSection />
+      <DeveloperSection />
       {children}
     </div>
   );

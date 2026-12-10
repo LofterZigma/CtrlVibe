@@ -3,7 +3,7 @@
 // 内容全部来自电脑下发的 ScreenFrame；frame 为 null 表示链路断开，只画「未连接」。
 // 画布按 devicePixelRatio 放大绘制，坐标仍按 240×135 的逻辑像素。
 
-import type { ScreenFrame } from "./protocol";
+import { ICON_SIDE, type ScreenFrame } from "./protocol";
 
 export const LCD_W = 240;
 export const LCD_H = 135;
@@ -102,6 +102,36 @@ function battery(ctx: CanvasRenderingContext2D, x: number, y: number, level: num
   }
 }
 
+/** RGB565（小端）的 base64 → 画布。按内容缓存，每帧重画不重新解码 */
+const iconCache = new Map<string, HTMLCanvasElement | null>();
+export function iconCanvas(b64: string): HTMLCanvasElement | null {
+  if (iconCache.has(b64)) return iconCache.get(b64)!;
+  let out: HTMLCanvasElement | null = null;
+  try {
+    const bin = atob(b64);
+    if (bin.length === ICON_SIDE * ICON_SIDE * 2) {
+      const c = document.createElement("canvas");
+      c.width = c.height = ICON_SIDE;
+      const g = c.getContext("2d")!;
+      const img = g.createImageData(ICON_SIDE, ICON_SIDE);
+      for (let i = 0; i < ICON_SIDE * ICON_SIDE; i++) {
+        const v = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+        const r = (v >> 11) & 31, gg = (v >> 5) & 63, b = v & 31;
+        img.data[i * 4] = (r << 3) | (r >> 2);
+        img.data[i * 4 + 1] = (gg << 2) | (gg >> 4);
+        img.data[i * 4 + 2] = (b << 3) | (b >> 2);
+        img.data[i * 4 + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      out = c;
+    }
+  } catch {
+    out = null;
+  }
+  if (iconCache.size > 16) iconCache.clear();
+  iconCache.set(b64, out);
+  return out;
+}
 /** 工具名旁边的小图标：Claude Code 用橙色星芒，Cursor 用方块，Codex 用花括号，其它用圆点 */
 function toolIcon(ctx: CanvasRenderingContext2D, tool: string, cx: number, cy: number) {
   const t = tool.toLowerCase();
@@ -170,7 +200,7 @@ function micIcon(ctx: CanvasRenderingContext2D, x: number, y: number, color: str
   ctx.restore();
 }
 
-function disconnected(ctx: CanvasRenderingContext2D, tick: number) {
+function disconnected(ctx: CanvasRenderingContext2D, tick: number, en: boolean) {
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, LCD_W, LCD_H);
   const cx = LCD_W / 2;
@@ -192,19 +222,87 @@ function disconnected(ctx: CanvasRenderingContext2D, tick: number) {
   ctx.font = `600 19px ${FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("未连接", cx, 84);
+  ctx.fillText(en ? "Not connected" : "未连接", cx, 84);
   ctx.fillStyle = "#6b7487";
   ctx.font = `10.5px ${FONT}`;
-  ctx.fillText("插入 USB 线或打开蓝牙", cx, 106);
+  ctx.fillText(en ? "Plug in USB or turn on Bluetooth" : "插入 USB 线或打开蓝牙", cx, 106);
   ctx.textAlign = "left";
 }
 
-export function drawLcd(ctx: CanvasRenderingContext2D, frame: ScreenFrame | null, tick: number) {
+/** 右下角宠物预览：正方形，4 帧循环（每帧 250ms） */
+/** 宠物造型按 38×38 设计，绘制时整体放大到 PET_SIZE */
+const PET_BASE = 38;
+const PET_SIZE = 76;
+const PET_X = LCD_W - 6 - PET_SIZE;
+/** 宠物贴右上角；顶栏的电量和时间收到它左边，底部胶囊占满整行 */
+const PET_Y = 4;
+const PET_FRAMES = 4;
+const PET_FRAME_MS = 250;
+
+function drawPet(ctx: CanvasRenderingContext2D, tick: number) {
+  const f = Math.floor(tick / PET_FRAME_MS) % PET_FRAMES;
+  ctx.save();
+  ctx.fillStyle = "#161a22";
+  roundRect(ctx, PET_X, PET_Y, PET_SIZE, PET_SIZE, 10);
+  ctx.fill();
+  ctx.beginPath();
+  roundRect(ctx, PET_X, PET_Y, PET_SIZE, PET_SIZE, 10);
+  ctx.clip();
+  ctx.translate(PET_X, PET_Y);
+  ctx.scale(PET_SIZE / PET_BASE, PET_SIZE / PET_BASE);
+  const cx = PET_BASE / 2;
+  const bob = f === 1 || f === 3 ? -1.5 : 0;
+  const by = 23 + bob;
+  // 尾巴：左右摆动
+  ctx.strokeStyle = "#f0b27a";
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = "round";
+  const tw = [-3, 0, 3, 0][f];
+  ctx.beginPath();
+  ctx.moveTo(cx + 9, by + 5);
+  ctx.quadraticCurveTo(cx + 15 + tw, by + 1, cx + 13 + tw, by - 5);
+  ctx.stroke();
+  // 身体
+  ctx.fillStyle = "#f5c28b";
+  ctx.beginPath();
+  ctx.ellipse(cx, by + 4, 10, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 头
+  ctx.beginPath();
+  ctx.arc(cx, by - 4, 8, 0, Math.PI * 2);
+  ctx.fill();
+  // 耳朵
+  ctx.beginPath();
+  ctx.moveTo(cx - 8, by - 6);
+  ctx.lineTo(cx - 6, by - 14);
+  ctx.lineTo(cx - 2, by - 10);
+  ctx.moveTo(cx + 8, by - 6);
+  ctx.lineTo(cx + 6, by - 14);
+  ctx.lineTo(cx + 2, by - 10);
+  ctx.fill();
+  // 眼睛：第 3 帧眨眼
+  ctx.fillStyle = "#1a1d24";
+  if (f === 2) {
+    ctx.fillRect(cx - 5, by - 4, 3, 1);
+    ctx.fillRect(cx + 2, by - 4, 3, 1);
+  } else {
+    ctx.fillRect(cx - 5, by - 5, 2, 3);
+    ctx.fillRect(cx + 3, by - 5, 2, 3);
+  }
+  // 嘴
+  ctx.fillStyle = "#e08a8a";
+  ctx.fillRect(cx - 1, by - 1, 2, 1);
+  ctx.restore();
+}
+
+/** lang：没有帧（未连接）时用的语言；有帧时以 frame.lang 为准 */
+export function drawLcd(ctx: CanvasRenderingContext2D, frame: ScreenFrame | null, tick: number, lang: "zh" | "en" = "zh") {
+  const en = (frame?.lang ?? lang) === "en";
   const scale = ctx.canvas.width / LCD_W;
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   if (!frame) {
-    disconnected(ctx, tick);
+    disconnected(ctx, tick, en);
     ctx.restore();
     return;
   }
@@ -222,28 +320,38 @@ export function drawLcd(ctx: CanvasRenderingContext2D, frame: ScreenFrame | null
   ctx.textAlign = "left";
   ctx.fillText(link === "usb" ? "USB" : link === "ble" ? "BLE" : "--", 26, 11.5);
 
-  battery(ctx, 86, 6.5, frame.top.battery, frame.top.charging);
+  battery(ctx, 60, 6.5, frame.top.battery, frame.top.charging);
   ctx.fillStyle = FG;
   ctx.font = `600 12px ${FONT}`;
-  ctx.fillText(`${frame.top.battery}%`, 111, 11.5);
+  ctx.fillText(`${frame.top.battery}%`, 85, 11.5);
 
   ctx.textAlign = "right";
-  ctx.fillText(frame.top.time, LCD_W - 8, 11.5);
+  ctx.fillText(frame.top.time, PET_X - 6, 11.5);
   ctx.textAlign = "left";
 
   ctx.fillStyle = "#1c212b";
   ctx.fillRect(0, 23, LCD_W, 1);
 
   // —— 中间：工具名、模型名、权限档位 ——
-  toolIcon(ctx, frame.mid.tool, 16, 44);
+  // 模式名左侧的标志：内置 / 不显示（名字靠左）/ 自定义 24×24 图片
+  const logo = frame.mid.logo ?? "builtin";
+  const custom = logo === "custom" && frame.mid.icon ? iconCanvas(frame.mid.icon) : null;
+  let nameX = 8;
+  if (custom) {
+    ctx.drawImage(custom, 5, 44 - ICON_SIDE / 2, ICON_SIDE, ICON_SIDE);
+    nameX = 5 + ICON_SIDE + 5;
+  } else if (logo !== "none") {
+    toolIcon(ctx, frame.mid.tool, 16, 44);
+    nameX = 30;
+  }
   ctx.fillStyle = FG;
   ctx.font = `600 18px ${FONT}`;
-  ctx.fillText(fit(ctx, frame.mid.tool || "—", LCD_W - 40), 30, 44.5);
+  ctx.fillText(fit(ctx, frame.mid.tool || "—", PET_X - nameX - 6), nameX, 44.5);
 
   const perm = frame.mid.perm || "—";
   ctx.font = `600 12px ${FONT}`;
   const pw = Math.max(30, ctx.measureText(perm).width + 16);
-  const px = LCD_W - pw - 8;
+  const px = PET_X - pw - 6;  // 权限档位卡挤到宠物左侧，高度不变
   const pc = frame.mid.permColor || "#64748b";
   ctx.fillStyle = pc + "33";
   roundRect(ctx, px, 61, pw, 19, 5);
@@ -281,40 +389,81 @@ export function drawLcd(ctx: CanvasRenderingContext2D, frame: ScreenFrame | null
   const ss = String(b.recSecs % 60).padStart(2, "0");
   let bg = "#161a22";
   let fg = DIM;
-  let label = "Record 待命";
+  let label = en ? "Record Ready" : "Record 待命";
   let extra = "";
   let extraColor = "";
   let icon: "mic" | "spin" | "ok" | "err" | "dot" = "dot";
   if (b.rec === "recording") {
     bg = "#3a1418";
     fg = "#ff6b6b";
-    label = "录音中";
+    label = en ? "Recording" : "录音中";
     extra = `${mm}:${ss}`;
     extraColor = "#ff8a8a";
     icon = "mic";
   } else if (b.status === "processing") {
     bg = "#352a10";
     fg = "#fbbf24";
-    label = b.message || "处理中";
+    label = b.message || (en ? "Processing" : "处理中");
     icon = "spin";
   } else if (b.status === "done") {
     bg = "#11301d";
     fg = "#4ade80";
-    label = b.message || "完成";
+    label = b.message || (en ? "Done" : "完成");
     icon = "ok";
   } else if (b.status === "error") {
     bg = "#3a1418";
     fg = "#ff7b7b";
-    label = b.message || "出错";
+    label = b.message || (en ? "Error" : "出错");
     icon = "err";
   } else if (b.message) {
     label = b.message;
   }
 
   ctx.fillStyle = bg;
-  roundRect(ctx, 6, 95, LCD_W - 12, 30, 7);
+  const capW = LCD_W - 6 - 6;
+  roundRect(ctx, 6, 95, capW, 30, 7);
   ctx.fill();
   const iy = 110;
+
+  // 额度进度条：只在空闲时画，取代图标和文字。剩余 >50% 绿、20–50% 黄、<20% 红
+  const bars: [string, number][] = [];
+  if (b.rec !== "recording" && b.status === "idle") {
+    if (b.barA) bars.push([b.barA, b.barAPct ?? 0]);
+    if (b.barB) bars.push([b.barB, b.barBPct ?? 0]);
+  }
+  function quotaBars() {
+    const rowH = bars.length === 1 ? 14 : 9;
+    const ys = bars.length === 1 ? [110] : [102.5, 117.5];
+    const labelW = 22;
+    const pctW = 30;
+    const x0 = 6 + 6 + labelW;
+    const x1 = 6 + capW - 6 - pctW;
+    bars.forEach(([name, pctRaw], i) => {
+      const pct = Math.max(0, Math.min(100, pctRaw));
+      const color = pct > 50 ? "#4ade80" : pct >= 20 ? "#fbbf24" : "#ff6b6b";
+      const cy = ys[i];
+      ctx.font = `700 12px ${FONT}`;
+      ctx.fillStyle = "#d6dbe4";
+      ctx.textAlign = "left";
+      ctx.fillText(fit(ctx, name, labelW - 2), 12, cy + 0.5);
+      ctx.fillStyle = "#2a303c";
+      roundRect(ctx, x0, cy - rowH / 2, x1 - x0, rowH, rowH / 2);
+      ctx.fill();
+      const fw = Math.round(((x1 - x0) * pct) / 100);
+      if (fw > 0) {
+        ctx.fillStyle = color;
+        roundRect(ctx, x0, cy - rowH / 2, Math.max(fw, rowH), rowH, rowH / 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = color;
+      ctx.textAlign = "right";
+      ctx.fillText(`${pct}%`, 6 + capW - 6, cy + 0.5);
+      ctx.textAlign = "left";
+    });
+  }
+  if (bars.length) {
+    quotaBars();
+  } else {
   if (icon === "mic") {
     const on = Math.floor(tick / 500) % 2 === 0;
     micIcon(ctx, 13, iy - 6, on ? fg : "#9a3b3b");
@@ -350,7 +499,7 @@ export function drawLcd(ctx: CanvasRenderingContext2D, frame: ScreenFrame | null
   }
   ctx.font = `600 13px ${FONT}`;
   ctx.fillStyle = fg;
-  const maxLabel = LCD_W - 50 - (extra ? 50 : 0);
+  const maxLabel = capW - 44 - (extra ? 50 : 0);
   const shown = fit(ctx, label, maxLabel);
   ctx.fillText(shown, 31, iy + 0.5);
   if (extra) {
@@ -359,6 +508,9 @@ export function drawLcd(ctx: CanvasRenderingContext2D, frame: ScreenFrame | null
     ctx.font = `600 13px ${FONT}`;
     ctx.fillText(extra, 31 + lw + 10, iy + 0.5);
   }
+  }
+
+  drawPet(ctx, tick);
 
   // 背光亮度
   const bright = Math.max(5, Math.min(100, frame.brightness || 100));

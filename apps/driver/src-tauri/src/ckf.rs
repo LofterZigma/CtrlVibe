@@ -208,6 +208,8 @@ fn blank_mode(name: &str, index: usize) -> Mode {
         ],
         voice_route: Default::default(),
         on_activate: Action::None,
+        logo: Default::default(),
+        icon: String::new(),
     }
 }
 

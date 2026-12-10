@@ -16,9 +16,6 @@ export function VoicePage({ openModal }: { openModal: (m: ModalName) => void }) 
   return (
     <div className="editor voice-page">
       <h2>
-        <span className="h-icon rec">
-          <i />
-        </span>
         {tr("录音", "Recording")}
         <small>· Record</small>
         {recording && <span className="badge live">{tr("录音中", "Recording")}</span>}

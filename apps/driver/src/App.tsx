@@ -76,14 +76,21 @@ function Shell() {
         <Stage
           toolbar={
             <div className="floatbar">
-              <button className={editing ? "" : "primary"} onClick={() => api.setEditing(!editing)}>
-                {editing ? tr("退出编辑", "Done editing") : tr("编辑配置", "Edit config")}
+              <button className={`fb-edit ${editing ? "on" : ""}`} onClick={() => api.setEditing(!editing)}>
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  {editing ? <path d="M3 8.5l3.2 3.2L13 4.8" /> : <path d="M11.2 2.3l2.5 2.5-8 8-3.4.9.9-3.4z" />}
+                </svg>
+                {editing ? tr("退出编辑", "Done") : tr("编辑配置", "Edit")}
               </button>
-              <button onClick={doImport} disabled={!editing} title={editing ? "" : tr("先点「编辑配置」", "Click \"Edit config\" first")}>
+              <span className="fb-sep" />
+              <button className="fb-ghost" onClick={doImport} disabled={!editing} title={editing ? "" : tr("先点「编辑配置」", "Click \"Edit config\" first")}>
                 {tr("导入", "Import")}
               </button>
-              <button onClick={doExport}>{tr("导出", "Export")}</button>
+              <button className="fb-ghost" onClick={doExport}>
+                {tr("导出", "Export")}
+              </button>
               <button
+                className="fb-ghost"
                 disabled={unsynced === 0}
                 onClick={async () => {
                   try {
@@ -94,10 +101,11 @@ function Shell() {
                   }
                 }}
               >
-                {tr("放弃改动", "Discard changes")}
+                {tr("放弃改动", "Discard")}
               </button>
-              <button className="primary" disabled={unsynced === 0 || !view?.link || syncing} onClick={doSync} title={view?.link ? "" : tr("键盘未连接", "Keyboard not connected")}>
-                {syncing ? tr("同步中…", "Syncing…") : tr(`同步到键盘${unsynced ? `（${unsynced}）` : ""}`, `Sync to keyboard${unsynced ? ` (${unsynced})` : ""}`)}
+              <span className="fb-sep" />
+              <button className="fb-sync" disabled={unsynced === 0 || !view?.link || syncing} onClick={doSync} title={view?.link ? "" : tr("键盘未连接", "Keyboard not connected")}>
+                {syncing ? tr("同步中…", "Syncing…") : tr(`同步到键盘${unsynced ? ` · ${unsynced}` : ""}`, `Sync${unsynced ? ` · ${unsynced}` : ""}`)}
               </button>
             </div>
           }
@@ -200,7 +208,6 @@ function Stage({ toolbar }: { toolbar: ReactNode }) {
         </button>
       </nav>
       {toolbar}
-      <p className="stage-hint">{tr("拖拽旋转 · 滚轮缩放 · 点击部件进行设置", "Drag to rotate · scroll to zoom · click a part to configure it")}</p>
     </main>
   );
 }

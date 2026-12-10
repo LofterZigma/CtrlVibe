@@ -4,10 +4,14 @@ mod actions;
 mod ckf;
 mod config;
 mod engine;
+mod ble;
 mod device;
+mod flash;
 mod permissions;
+mod pet;
 mod secrets;
 mod store;
+mod usage;
 mod voice;
 
 use crate::config::{Action, Config, Settings, VoiceSource};
@@ -84,6 +88,19 @@ fn set_editing(core: CoreState, editing: bool) {
 #[tauri::command]
 fn reconnect(core: CoreState) {
     core.disconnect();
+    core.wake.notify_one();
+}
+
+/// 识别到的键盘（有线 + 可选蓝牙扫描）
+#[tauri::command]
+async fn device_list(core: CoreState<'_>, scan_ble: bool) -> Result<Vec<device::DeviceEntry>, String> {
+    Ok(device::list(core.inner(), scan_ble).await)
+}
+
+/// 切到指定设备；key 为空回到自动选择（USB 优先）
+#[tauri::command]
+fn connect_device(core: CoreState, key: Option<String>) {
+    *core.target.lock().unwrap() = key.filter(|k| !k.is_empty());
     core.wake.notify_one();
 }
 
@@ -257,6 +274,96 @@ fn platform() -> &'static str {
     }
 }
 
+// ———————————————————— 宠物 ————————————————————
+
+fn pets_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_config_dir().map(|d| d.join("pets")).map_err(err)
+}
+
+/// 解析宠物（文件夹 / pet.json / 精灵图），不保存，返回带预览图的信息
+#[tauri::command]
+async fn pet_inspect(path: String) -> Result<pet::PetInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || pet::inspect(std::path::Path::new(&path)))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// 解析并保存到配置目录 pets/<id>/
+#[tauri::command]
+async fn pet_import(app: AppHandle, path: String) -> Result<pet::PetInfo, String> {
+    let root = pets_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || pet::import(&root, std::path::Path::new(&path)))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn pet_list(app: AppHandle) -> Result<Vec<pet::PetInfo>, String> {
+    Ok(pet::list(&pets_dir(&app)?))
+}
+
+/// 规整后的图集（PNG data URL）
+#[tauri::command]
+fn pet_sheet(app: AppHandle, id: String) -> Result<String, String> {
+    pet::sheet(&pets_dir(&app)?, &id).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn pet_delete(app: AppHandle, core: CoreState, id: String) -> Result<(), String> {
+    pet::remove(&pets_dir(&app)?, &id).map_err(|e| format!("{e:#}"))?;
+    // 删的正是正在用的那只：清空选择并重推
+    let mut st = core.st.lock().unwrap();
+    if st.draft.screen.pet_id == id {
+        st.draft.screen.pet_id.clear();
+    }
+    if st.applied.config.screen.pet_id == id {
+        st.applied.config.screen.pet_id.clear();
+    }
+    Ok(())
+}
+
+/// 本机 ChatGPT / Codex 桌面端的宠物文件夹
+#[tauri::command]
+fn pet_codex_list() -> Vec<String> {
+    pet::codex_pets()
+}
+
+// ———————————————————— 开发者：刷本地固件 ————————————————————
+
+/// 刷写前检查：要写哪些段、串口、Python、esptool
+#[tauri::command]
+fn flash_plan(path: String) -> flash::FlashPlan {
+    flash::plan(std::path::Path::new(&path))
+}
+
+/// 刷写本地固件。期间暂停探测 USB 并断开键盘，进度通过 core://flash-progress 推给界面
+#[tauri::command]
+async fn flash_run(app: AppHandle, core: CoreState<'_>, path: String, mode: flash::FlashMode) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let core = core.inner().clone();
+    if core.flashing.swap(true, Ordering::SeqCst) {
+        return Err(tr("已经在刷写了", "Already flashing").into());
+    }
+    core.disconnect();
+    // 等驱动把串口真正关掉
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let plan = flash::plan(std::path::Path::new(&path));
+    let emitter = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        flash::run(&plan, mode, &mut |p| {
+            let _ = emitter.emit("core://flash-progress", &p);
+        })
+    })
+    .await
+    .map_err(err)
+    .and_then(|r| r.map_err(|e| format!("{e:#}")));
+    core.flashing.store(false, Ordering::SeqCst);
+    core.wake.notify_one();
+    res
+}
+
 fn register_hotkey(app: &AppHandle, core: &Arc<Core>) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -400,6 +507,8 @@ pub fn run() {
             set_active_mode,
             set_editing,
             reconnect,
+            device_list,
+            connect_device,
             export_config,
             import_preview,
             import_apply,
@@ -417,7 +526,15 @@ pub fn run() {
             test_action,
             finish_onboarding,
             quit_app,
-            platform
+            platform,
+            pet_inspect,
+            pet_import,
+            pet_list,
+            pet_sheet,
+            pet_delete,
+            pet_codex_list,
+            flash_plan,
+            flash_run
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir().expect("找不到配置目录");
@@ -429,6 +546,7 @@ pub fn run() {
             register_hotkey(app.handle(), &core);
             tauri::async_runtime::spawn(device::run(core.clone()));
             tauri::async_runtime::spawn(engine::ticker(core.clone()));
+            tauri::async_runtime::spawn(usage::run());
             let autostarted = std::env::args().any(|a| a == "--autostart");
             if !autostarted {
                 show_main(app.handle());

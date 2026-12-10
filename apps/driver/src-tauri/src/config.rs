@@ -131,6 +131,12 @@ pub struct Mode {
     /// 切换到这个模式时执行（可选）
     #[serde(default)]
     pub on_activate: Action,
+    /// 小屏幕上模式名左侧的标志：内置 / 不显示 / 自定义图片
+    #[serde(default)]
+    pub logo: ckp::Logo,
+    /// 自定义图片：24×24 RGB565 小端字节的 base64，空表示没有
+    #[serde(default)]
+    pub icon: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -192,11 +198,36 @@ impl LightsConfig {
     }
 }
 
+/// 屏幕最下面一行空闲时显示什么（录音、处理中、出错等状态始终优先）
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum BottomLine {
+    /// 原来的「Record 待命」
+    #[default]
+    Record,
+    /// Codex 剩余额度（5 小时 / 每周）
+    CodexQuota,
+    /// Codex 今日 token 用量
+    CodexUsage,
+    /// Claude Code 今日 token 用量
+    ClaudeUsage,
+    /// 自定义文字，可带占位符
+    Custom,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenConfig {
     pub brightness: u8,
     pub clock24h: bool,
+    #[serde(default)]
+    pub bottom: BottomLine,
+    /// bottom 为 Custom 时的文字
+    #[serde(default)]
+    pub bottom_text: String,
+    /// 键盘右下角用哪只自定义宠物（pets/<id>）；空表示不用自定义宠物
+    #[serde(default)]
+    pub pet_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -259,6 +290,8 @@ fn claude_code() -> Mode {
         ],
         voice_route: VoiceRoute::Paste,
         on_activate: Action::None,
+        logo: Default::default(),
+        icon: String::new(),
     }
 }
 
@@ -288,6 +321,8 @@ fn cursor() -> Mode {
         ],
         voice_route: VoiceRoute::Paste,
         on_activate: Action::None,
+        logo: Default::default(),
+        icon: String::new(),
     }
 }
 
@@ -316,11 +351,35 @@ fn codex() -> Mode {
         ],
         voice_route: VoiceRoute::PasteEnter,
         on_activate: Action::None,
+        logo: Default::default(),
+        icon: String::new(),
     }
 }
 
 fn style(color: &str, effect: ckp::LightEffect) -> LightStyle {
     LightStyle { color: color.into(), effect }
+}
+
+/// 灯珠是 WS2812（每通道 8 位，共 24 位色），键盘固件只认 `#rrggbb`。
+/// 这里把颜色统一成小写 `#rrggbb`：`#rgb` 展开，其他写法（含空串）换成默认色，
+/// 避免固件把解析失败的颜色当成黑色、预览又当成白色。
+fn clean_color(s: &str, fallback: &str) -> String {
+    let h = s.trim().trim_start_matches('#');
+    if h.is_empty() || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return fallback.into();
+    }
+    match h.len() {
+        6 => format!("#{}", h.to_ascii_lowercase()),
+        3 => {
+            let mut out = String::from("#");
+            for c in h.chars() {
+                out.push(c.to_ascii_lowercase());
+                out.push(c.to_ascii_lowercase());
+            }
+            out
+        }
+        _ => fallback.into(),
+    }
 }
 
 impl Default for LightsConfig {
@@ -347,11 +406,30 @@ impl Default for Config {
             modes: vec![claude_code(), cursor(), codex()],
             knob: KnobConfig::default(),
             lights: LightsConfig::default(),
-            screen: ScreenConfig { brightness: 80, clock24h: true },
+            screen: ScreenConfig { brightness: 80, clock24h: true, bottom: BottomLine::Record, bottom_text: String::new(), pet_id: String::new() },
         }
     }
 }
 
+/// 自定义图标的原始字节（24×24 RGB565）；不是合法 base64 或长度不对就返回 None
+pub fn icon_bytes(b64: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    if b64.is_empty() {
+        return None;
+    }
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    (raw.len() == ckp::ICON_BYTES).then_some(raw)
+}
+
+/// 图标内容的 32 位哈希（FNV-1a），当作编号。永远不为 0
+pub fn icon_id(raw: &[u8]) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in raw {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h.max(1)
+}
 impl Config {
     /// 读进来的配置可能缺项或越界，统一修整成能用的样子
     pub fn normalize(&mut self) {
@@ -373,10 +451,27 @@ impl Config {
                 m.switch.push(pos(&format!("档 {}", n + 1), defaults[n], vec![]));
             }
             m.switch.truncate(ckp::SWITCH_POSITIONS);
+            for (p, d) in m.switch.iter_mut().zip(defaults) {
+                p.color = clean_color(&p.color, d);
+            }
+            if icon_bytes(&m.icon).is_none() {
+                m.icon.clear();
+            }
+            if m.logo == ckp::Logo::Custom && m.icon.is_empty() {
+                m.logo = ckp::Logo::Builtin;
+            }
             if m.models.is_empty() {
                 m.models.push(model("默认", Action::None));
             }
         }
+        let d = LightsConfig::default();
+        let l = &mut self.lights;
+        l.idle.color = clean_color(&l.idle.color, &d.idle.color);
+        l.processing.color = clean_color(&l.processing.color, &d.processing.color);
+        l.done.color = clean_color(&l.done.color, &d.done.color);
+        l.error.color = clean_color(&l.error.color, &d.error.color);
+        l.recording.color = clean_color(&l.recording.color, &d.recording.color);
+        l.low_battery.color = clean_color(&l.low_battery.color, &d.low_battery.color);
         self.lights.brightness = self.lights.brightness.min(100);
         self.lights.low_battery_at = self.lights.low_battery_at.min(100);
         self.screen.brightness = self.screen.brightness.clamp(5, 100);
@@ -419,6 +514,7 @@ impl Config {
                     n += m.switch.iter().zip(&o.switch).filter(|(a, b)| a != b).count();
                     n += (m.voice_route != o.voice_route) as usize;
                     n += (m.on_activate != o.on_activate) as usize;
+                    n += (m.logo != o.logo || m.icon != o.icon) as usize;
                 }
             }
         }
@@ -678,6 +774,70 @@ mod tests {
         assert_eq!(b.diff_count(&a), 3);
         b.modes.push(Mode { id: "new".into(), ..a.modes[0].clone() });
         assert_eq!(b.diff_count(&a), 4);
+    }
+
+    #[test]
+    fn icon_bytes_and_id() {
+        use base64::Engine;
+        let raw = vec![0x12u8; ckp::ICON_BYTES];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+        assert_eq!(icon_bytes(&b64), Some(raw.clone()));
+        assert_eq!(icon_bytes(""), None);
+        assert_eq!(icon_bytes("不是base64"), None);
+        let short = base64::engine::general_purpose::STANDARD.encode([0u8; 10]);
+        assert_eq!(icon_bytes(&short), None);
+        let mut other = raw.clone();
+        other[100] ^= 1;
+        assert_ne!(icon_id(&raw), icon_id(&other));
+        assert_eq!(icon_id(&raw), icon_id(&raw));
+        assert_ne!(icon_id(&[]), 0);
+    }
+
+    #[test]
+    fn logo_and_icon_are_counted_and_repaired() {
+        use base64::Engine;
+        let a = Config::default();
+        let mut b = a.clone();
+        b.modes[0].logo = ckp::Logo::None;
+        assert_eq!(b.diff_count(&a), 1);
+        b.modes[1].icon = base64::engine::general_purpose::STANDARD.encode(vec![0u8; ckp::ICON_BYTES]);
+        assert_eq!(b.diff_count(&a), 2);
+        // 自定义但没图 → 退回内置；图不合法 → 清掉
+        let mut c = a.clone();
+        c.modes[0].logo = ckp::Logo::Custom;
+        c.modes[1].icon = "xxxx".into();
+        c.normalize();
+        assert_eq!(c.modes[0].logo, ckp::Logo::Builtin);
+        assert!(c.modes[1].icon.is_empty());
+    }
+
+    #[test]
+    fn old_config_without_logo_fields_loads() {
+        let mut v = serde_json::to_value(Config::default()).unwrap();
+        for m in v["modes"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("logo");
+            m.as_object_mut().unwrap().remove("icon");
+        }
+        let c: Config = serde_json::from_value(v).unwrap();
+        assert!(c.modes.iter().all(|m| m.logo == ckp::Logo::Builtin && m.icon.is_empty()));
+    }
+
+    #[test]
+    fn colors_are_normalized_to_rrggbb() {
+        assert_eq!(clean_color("#AbCdEf", "#000000"), "#abcdef");
+        assert_eq!(clean_color(" #f0a ", "#000000"), "#ff00aa");
+        assert_eq!(clean_color("12ab34", "#000000"), "#12ab34");
+        for bad in ["", "#", "red", "#12345", "#1234567", "#gg0000"] {
+            assert_eq!(clean_color(bad, "#38bdf8"), "#38bdf8", "{bad:?}");
+        }
+        let mut c = Config::default();
+        c.modes[0].switch[1].color = "#FBBF24".into();
+        c.modes[0].switch[2].color = "oops".into();
+        c.lights.error.color = "#F00".into();
+        c.normalize();
+        assert_eq!(c.modes[0].switch[1].color, "#fbbf24");
+        assert_eq!(c.modes[0].switch[2].color, COLOR_AUTO);
+        assert_eq!(c.lights.error.color, "#ff0000");
     }
 
     #[test]

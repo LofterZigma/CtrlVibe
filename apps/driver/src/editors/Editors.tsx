@@ -4,6 +4,11 @@ import { useApp, useModeUpdater } from "../state";
 import { ActionEditor } from "./ActionEditor";
 import { LightText, ScreenInfo, Swatch } from "../components/Widgets";
 import { tr } from "../i18n";
+import { Select } from "../components/Select";
+import { useEffect, useRef, useState } from "react";
+import type { Logo } from "@shared/protocol";
+import { IconCropper } from "./IconCropper";
+import { iconCanvas } from "@shared/lcd";
 
 function Locked() {
   const { view } = useApp();
@@ -16,8 +21,8 @@ function useEditable() {
   return view?.control === "editing";
 }
 
-export function KeyEditor({ index }: { index: number }) {
-  const { editMode, applied, permOk } = useApp();
+function KeyEditor({ index }: { index: number }) {
+  const { editMode, applied } = useApp();
   const update = useModeUpdater();
   const editable = useEditable();
   if (!editMode) return null;
@@ -25,44 +30,47 @@ export function KeyEditor({ index }: { index: number }) {
   const syncedMode = applied?.modes.find((m) => m.id === editMode.id);
   const changed = JSON.stringify(syncedMode?.keys[index]) !== JSON.stringify(k);
   return (
-    <div className="editor">
-      <h2>
-        {tr("按键 K", "Key K")}{index + 1} <small>· {editMode.name}</small>
+    <fieldset disabled={!editable}>
+      <h3>
+        {tr("按键 K", "Key K")}
+        {index + 1}
+        <span className="spacer" />
         {changed && <span className="badge warn">{tr("未同步", "Unsynced")}</span>}
-      </h2>
-      <Locked />
-      {!permOk("accessibility") && <div className="banner bad">{tr("辅助功能权限未开启：按键映射暂时不会执行。在右侧「权限」里点一下去开启。", "Accessibility access is off, so key mappings won't run. Turn it on under Permissions on the right.")}</div>}
-      <fieldset disabled={!editable}>
-        <div className="row">
-          <span className="label">{tr("名称", "Name")}</span>
-          <input
-            value={k.label}
-            maxLength={12}
-            placeholder={tr("显示在界面和键盘存储里", "Shown here and stored on the keyboard")}
-            onChange={(e) => update((m) => (m.keys[index].label = e.target.value))}
-          />
-        </div>
-        <ActionEditor value={k.action} onChange={(a) => update((m) => (m.keys[index].action = a))} />
-      </fieldset>
-    </div>
+      </h3>
+      <div className="row">
+        <span className="label">{tr("名称", "Name")}</span>
+        <input
+          value={k.label}
+          maxLength={12}
+          placeholder={tr("显示在界面和键盘存储里", "Shown here and stored on the keyboard")}
+          onChange={(e) => update((m) => (m.keys[index].label = e.target.value))}
+        />
+      </div>
+      <ActionEditor value={k.action} onChange={(a) => update((m) => (m.keys[index].action = a))} />
+    </fieldset>
   );
 }
 
 export function KeysPage() {
-  const { editMode, applied, selection, select, pressed } = useApp();
+  const { editMode, applied, selection, select, pressed, permOk } = useApp();
   if (!editMode) return null;
   const synced = applied?.modes.find((m) => m.id === editMode.id);
   const current = selection.kind === "key" ? selection.index : 0;
   return (
-    <>
+    <div className="editor">
+      <h2>
+        {tr("按键", "Keys")} <small>· {editMode.name}</small>
+      </h2>
+      <Locked />
+      {!permOk("accessibility") && <div className="banner bad">{tr("辅助功能权限未开启：按键映射暂时不会执行。在右侧「权限」里点一下去开启。", "Accessibility access is off, so key mappings won't run. Turn it on under Permissions on the right.")}</div>}
       <div className="card">
         <table className="table rows">
           <thead>
             <tr>
-              <th style={{ width: 56 }}>{tr("按键", "Keys")}</th>
-              <th style={{ width: 160 }}>{tr("名称", "Name")}</th>
+              <th style={{ width: 48 }}>{tr("按键", "Keys")}</th>
+              <th style={{ width: 132 }}>{tr("名称", "Name")}</th>
               <th>{tr("动作", "Action")}</th>
-              <th style={{ width: 80 }}></th>
+              <th style={{ width: 74 }}></th>
             </tr>
           </thead>
           <tbody>
@@ -81,7 +89,7 @@ export function KeysPage() {
         </table>
       </div>
       <KeyEditor index={current} />
-    </>
+    </div>
   );
 }
 
@@ -239,6 +247,14 @@ export function LightsEditor() {
           <input type="checkbox" checked={L.idleUsesSwitchColor} onChange={(e) => set((l) => (l.idleUsesSwitchColor = e.target.checked))} />
           {tr("空闲时用拨杆当前档位的颜色", "Use the switch position's color when idle")}
         </label>
+      </fieldset>
+      <p className="hint">
+        {tr(
+          "灯珠为 WS2812：红绿蓝各 8 位，共 1677 万色，没有白光灯芯。饱和度低的颜色（浅灰、粉彩）在灯上会发白或偏色，建议选鲜艳的颜色；亮度按比例调节，调得很低时颜色会变暗、变色。",
+          "The LEDs are WS2812: 8 bits each for red, green and blue (16.7M colors), with no white emitter. Low-saturation colors (light grays, pastels) look washed out or tinted on the LEDs, so pick vivid colors. Brightness scales linearly, so very low values look dim and can shift the hue.",
+        )}
+      </p>
+      <div className="card">
         <table className="table">
           <thead>
             <tr>
@@ -264,13 +280,13 @@ export function LightsEditor() {
                     )}
                   </td>
                   <td>
-                    <select value={st.effect} onChange={(e) => set((l) => (l[s].effect = e.target.value as LightEffect))}>
+                    <Select value={st.effect} onChange={(e) => set((l) => (l[s].effect = e.target.value as LightEffect))}>
                       {EFFECTS.map((f) => (
                         <option key={f} value={f}>
                           {LIGHT_EFFECT_LABEL[f]}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </td>
                   <td>
                     <Swatch color={st.effect === "off" ? "#d1d5db" : color} label={LIGHT_EFFECT_LABEL[st.effect]} />
@@ -280,7 +296,7 @@ export function LightsEditor() {
             })}
           </tbody>
         </table>
-      </fieldset>
+      </div>
     </div>
   );
 }
@@ -310,16 +326,43 @@ export function ScreenEditor() {
           <input type="checkbox" checked={S.clock24h} onChange={(e) => set((s) => (s.clock24h = e.target.checked))} />
           {tr("24 小时制时钟", "24-hour clock")}
         </label>
+        <div className="row">
+          <span className="label">{tr("最下面一行", "Bottom line")}</span>
+          <select value={S.bottom ?? "record"} onChange={(e) => set((s) => (s.bottom = e.target.value as typeof S.bottom))}>
+            <option value="record">{tr("Record 待命（默认）", "Record Ready (default)")}</option>
+            <option value="codexQuota">{tr("Codex 剩余额度", "Codex quota left")}</option>
+            <option value="codexUsage">{tr("Codex 今日用量", "Codex usage today")}</option>
+            <option value="claudeUsage">{tr("Claude Code 今日用量", "Claude Code usage today")}</option>
+            <option value="custom">{tr("自定义", "Custom")}</option>
+          </select>
+        </div>
+        {S.bottom === "custom" && (
+          <div className="row">
+            <span className="label">{tr("自定义文字", "Custom text")}</span>
+            <input type="text" maxLength={60} value={S.bottomText ?? ""} placeholder="Codex {codex5h} · Claude {claudeToday}" onChange={(e) => set((s) => (s.bottomText = e.target.value))} />
+          </div>
+        )}
+        <p className="hint">
+          {tr(
+            "只在空闲时显示；录音、处理中、出错时仍显示状态。每分钟读取一次本机 CLI 日志。Claude Code 本地没有额度数据，只能显示用量。自定义可用：{codex5h} 5 小时剩余、{codexWeek} 本周剩余、{codexReset} 5 小时额度重置时间、{codexToday} Codex 今日 token、{claudeToday} Claude 今日 token。",
+            "Shown only when idle; recording, processing and errors still take over. Local CLI logs are read once a minute. Claude Code keeps no quota data locally, so only usage is shown. Custom placeholders: {codex5h} 5-hour left, {codexWeek} weekly left, {codexReset} 5-hour reset time, {codexToday} Codex tokens today, {claudeToday} Claude tokens today."
+          )}
+        </p>
       </fieldset>
-      <h3>{tr("键盘当前显示", "Showing on the keyboard now")}</h3>
-      {previewCleared && view?.link ? <p className="muted">{tr("已清空，等待下一次刷新。", "Cleared; waiting for the next update.")}</p> : <ScreenInfo frame={view?.link ? frame : null} />}
-      <h3>{tr("灯条当前状态", "Light bar now")}</h3>
-      <LightText light={view?.link ? light : null} />
+      <section className="block">
+        <h3>{tr("键盘当前显示", "Showing on the keyboard now")}</h3>
+        {previewCleared && view?.link ? <p className="hint">{tr("已清空，等待下一次刷新。", "Cleared; waiting for the next update.")}</p> : <ScreenInfo frame={view?.link ? frame : null} />}
+      </section>
+      <section className="block">
+        <h3>{tr("灯条当前状态", "Light bar now")}</h3>
+        <LightText light={view?.link ? light : null} />
+      </section>
     </div>
   );
 }
 
 export function ModeEditor() {
+  const [cropping, setCropping] = useState(false);
   const { draft, editMode, updateDraft, applied, defaults, setEditModeId } = useApp();
   const update = useModeUpdater();
   const editable = useEditable();
@@ -339,14 +382,37 @@ export function ModeEditor() {
         </div>
         <div className="row">
           <span className="label">{tr("语音键走向", "Voice output")}</span>
-          <select value={editMode.voiceRoute} onChange={(e) => update((m) => (m.voiceRoute = e.target.value as VoiceRoute))}>
+          <Select value={editMode.voiceRoute} onChange={(e) => update((m) => (m.voiceRoute = e.target.value as VoiceRoute))}>
             {(Object.keys(ROUTE_LABEL) as VoiceRoute[]).map((r) => (
               <option key={r} value={r}>
                 {ROUTE_LABEL[r]}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
+        <div className="row">
+          <span className="label">{tr("屏幕标志", "Screen logo")}</span>
+          <div className="seg small">
+            {(["builtin", "none", "custom"] as Logo[]).map((l) => (
+              <button
+                key={l}
+                className={editMode.logo === l ? "on" : ""}
+                onClick={() => (l === "custom" && !editMode.icon ? setCropping(true) : update((m) => (m.logo = l)))}
+              >
+                {l === "builtin" ? tr("内置", "Built-in") : l === "none" ? tr("不显示", "None") : tr("自定义", "Custom")}
+              </button>
+            ))}
+          </div>
+        </div>
+        {editMode.icon && (
+          <div className="row">
+            <span className="label" />
+            <LogoThumb b64={editMode.icon} />
+            <button onClick={() => setCropping(true)}>{tr("更换图片…", "Change image…")}</button>
+            <button onClick={() => update((m) => { m.icon = ""; if (m.logo === "custom") m.logo = "builtin"; })}>{tr("移除图片", "Remove")}</button>
+          </div>
+        )}
+        <p className="hint">{tr("小屏幕上模式名左侧的小图标。内置图标按名称匹配（Claude / Cursor / Codex）。", "The small icon left of the mode name on the keyboard screen. Built-in icons match by name (Claude / Cursor / Codex).")}</p>
         <h3>{tr("切换到这个模式时执行", "Run when switching to this mode")}</h3>
         <ActionEditor value={editMode.onActivate} onChange={(a) => update((m) => (m.onActivate = a))} />
         <div className="row gap-top">
@@ -390,6 +456,30 @@ export function ModeEditor() {
           </button>
         </div>
       </fieldset>
+      {cropping && (
+        <IconCropper
+          onClose={() => setCropping(false)}
+          onApply={(b64) => {
+            update((m) => {
+              m.icon = b64;
+              m.logo = "custom";
+            });
+            setCropping(false);
+          }}
+        />
+      )}
     </div>
   );
+}
+
+function LogoThumb({ b64 }: { b64: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = iconCanvas(b64);
+    const g = ref.current?.getContext("2d");
+    if (!c || !g) return;
+    g.imageSmoothingEnabled = false;
+    g.drawImage(c, 0, 0, 48, 48);
+  }, [b64]);
+  return <canvas ref={ref} width={48} height={48} className="logo-thumb" />;
 }

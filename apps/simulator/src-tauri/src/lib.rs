@@ -48,6 +48,8 @@ struct Sim {
     switch_pos: u8,
     drain: bool,
     storage: Storage,
+    /// 电脑发来的自定义图标（编号, base64）；断电即失，和真键盘的 RAM 缓存一致
+    icon: Option<(u32, String)>,
     store_path: Option<PathBuf>,
     next_conn: u64,
 }
@@ -286,7 +288,14 @@ fn on_host(app: &AppHandle, shared: &Shared, link: Link, msg: HostMsg) {
             shared.lock().unwrap().slot(link).host = Some(host);
             emit_state(app, shared);
         }
-        HostMsg::Screen { seq, frame } => {
+        HostMsg::Screen { seq, mut frame } => {
+            if frame.mid.icon_id != 0 {
+                if let Some((id, data)) = &shared.lock().unwrap().icon {
+                    if *id == frame.mid.icon_id {
+                        frame.mid.icon = data.clone();
+                    }
+                }
+            }
             let _ = app.emit("sim://screen", Delivered { link, payload: frame });
             send_on(app, shared, link, &DeviceMsg::Ack { seq, ok: true, error: None });
         }
@@ -303,6 +312,10 @@ fn on_host(app: &AppHandle, shared: &Shared, link: Link, msg: HostMsg) {
             }
             send_on(app, shared, link, &DeviceMsg::Ack { seq, ok: true, error: None });
             emit_state(app, shared);
+        }
+        HostMsg::Icon { seq, id, data, .. } => {
+            shared.lock().unwrap().icon = Some((id, data));
+            send_on(app, shared, link, &DeviceMsg::Ack { seq, ok: true, error: None });
         }
         HostMsg::Ping { seq } => {
             send_on(app, shared, link, &DeviceMsg::Pong { seq });
@@ -439,6 +452,7 @@ pub fn run() {
         switch_pos: 1,
         drain: false,
         storage: Storage::default(),
+        icon: None,
         store_path: None,
         next_conn: 0,
     }));

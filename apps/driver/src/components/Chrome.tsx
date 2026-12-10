@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
-import { api, errText, type PermStatus } from "../api";
+import { api, errText, type DeviceEntry, type PermStatus } from "../api";
 import { tr } from "../i18n";
 import { SELECTION_LABEL, useApp } from "../state";
 import logo from "../logo.svg";
@@ -14,6 +14,113 @@ function BatteryIcon({ level, charging }: { level: number; charging: boolean }) 
       <span className="battery-fill" style={{ width: `${level}%`, background: color }} />
       {charging && <span className="battery-bolt">⚡</span>}
     </span>
+  );
+}
+
+/** 连接卡片：鼠标移上去向下展开识别到的设备（有线 + 蓝牙），点一下切换 */
+function LinkPill() {
+  const { view, toast } = useApp();
+  const link = view?.link;
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<DeviceEntry[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const gen = useRef(0);
+  const scanned = useRef(false);
+
+  // 有线列表毫秒级；蓝牙扫描要几秒，扫完再整体替换
+  const load = () => {
+    const g = ++gen.current;
+    scanned.current = false;
+    api.deviceList(false).then((l) => g === gen.current && !scanned.current && setList(l)).catch(() => {});
+    setScanning(true);
+    api
+      .deviceList(true)
+      .then((l) => {
+        if (g !== gen.current) return;
+        scanned.current = true;
+        setList(l);
+      })
+      .catch(() => {})
+      .finally(() => g === gen.current && setScanning(false));
+  };
+
+  // 连接变了（切换成功、拔线）：刷新有线部分和“已连接”标记，保留已扫到的蓝牙设备
+  useEffect(() => {
+    setPending(null);
+    if (!open) return;
+    api
+      .deviceList(false)
+      .then((fresh) =>
+        setList((prev) => [...fresh, ...prev.filter((d) => d.link === "ble" && !fresh.some((f) => f.key === d.key)).map((d) => ({ ...d, connected: false }))]),
+      )
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link, view?.device?.deviceId]);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const enter = () => {
+    window.clearTimeout(timer.current);
+    if (!open) {
+      setOpen(true);
+      load();
+    }
+  };
+  const leave = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      setOpen(false);
+      gen.current++;
+      setScanning(false);
+    }, 200);
+  };
+  const choose = (d: DeviceEntry | null) => {
+    setPending(d ? d.key : "auto");
+    api
+      .connectDevice(d ? d.key : null)
+      .then(() => toast("info", d ? tr(`正在切换到 ${d.name}（${d.detail}）…`, `Switching to ${d.name} (${d.detail})…`) : tr("已改为自动选择（USB 优先）", "Switched to automatic (USB first)")))
+      .catch((e) => {
+        setPending(null);
+        toast("error", errText(e));
+      });
+  };
+
+  return (
+    <div className="link-wrap" onMouseEnter={enter} onMouseLeave={leave}>
+      <div className={`pill ${link ? "ok" : "off"}`} title={view?.device ? `${view.device.model} · ${view.device.deviceId}` : ""}>
+        <i className="led" />
+        {link === "usb" ? tr("USB 已连接", "USB connected") : link === "ble" ? tr("蓝牙已连接", "Bluetooth connected") : tr("未连接", "Not connected")}
+        {view?.device && link && <span className="muted">· {view.device.model}</span>}
+        <span className="caret">▾</span>
+      </div>
+      {open && (
+        <div className="devlist">
+          <div className="devlist-head">
+            <span>{tr("识别到的设备", "Detected devices")}</span>
+            {scanning && <span className="muted">{tr("正在扫描蓝牙…", "Scanning Bluetooth…")}</span>}
+          </div>
+          {list.length === 0 && (
+            <p className="devlist-empty">{scanning ? tr("正在查找…", "Looking…") : tr("没有识别到键盘。插上 USB 线或打开键盘蓝牙。", "No keyboard found. Plug in USB or turn on its Bluetooth.")}</p>
+          )}
+          {list.map((d) => (
+            <button key={d.key} className={`dev ${d.connected ? "on" : ""}`} disabled={d.connected || pending === d.key} onClick={() => choose(d)}>
+              <span className={`dev-kind ${d.link}`}>{d.link === "usb" ? "USB" : tr("蓝牙", "BLE")}</span>
+              <span className="dev-main">
+                <b>{d.name}</b>
+                <small>{d.detail}</small>
+              </span>
+              <span className="dev-state">{d.connected ? tr("已连接", "Connected") : pending === d.key ? tr("切换中…", "Switching…") : tr("切换", "Switch")}</span>
+            </button>
+          ))}
+          <hr />
+          <button className="dev auto" disabled={pending === "auto"} onClick={() => choose(null)}>
+            {tr("自动选择（USB 优先）", "Automatic (USB first)")}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -47,11 +154,7 @@ export function TopBar({ openModal, onQuit }: { openModal: (m: ModalName) => voi
         <b data-tauri-drag-region>CtrlVibe</b>
       </div>
       <div className="status-strip" data-tauri-drag-region>
-      <div data-tauri-drag-region className={`pill ${link ? "ok" : "off"}`} title={view?.device ? `${view.device.model} · ${view.device.deviceId}` : ""}>
-        <i className="led" />
-        {link === "usb" ? tr("USB 已连接", "USB connected") : link === "ble" ? tr("蓝牙已连接", "Bluetooth connected") : tr("未连接", "Not connected")}
-        {view?.device && link && <span className="muted">· {view.device.model}</span>}
-      </div>
+      <LinkPill />
       {!permOk("bluetooth") && <div className="pill warn">{tr("蓝牙未授权，只能用 USB", "Bluetooth not allowed, USB only")}</div>}
       <div data-tauri-drag-region className="pill" title={tr("电量", "Battery")}>
         {link ? (

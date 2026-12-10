@@ -10,6 +10,7 @@ import { drawLcd } from "@shared/lcd";
 import { hexToRgb } from "@shared/lights";
 import type { LightCmd, ScreenFrame } from "@shared/protocol";
 import type { Selection } from "../state";
+import { LANG } from "../i18n";
 
 export type PartKey = "keys" | "knob" | "switch" | "lights" | "screen" | "mode" | "record";
 
@@ -658,7 +659,7 @@ export function useKeyboard3D(
       // 屏幕贴图（约 10 帧/秒）
       if (t - lcdAt > 0.1) {
         lcdAt = t;
-        drawLcd(lcdCanvas.getContext("2d")!, s.frame, t * 1000);
+        drawLcd(lcdCanvas.getContext("2d")!, s.frame, t * 1000, LANG);
         lcdTex.needsUpdate = true;
       }
 

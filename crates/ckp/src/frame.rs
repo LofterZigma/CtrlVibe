@@ -50,6 +50,8 @@ impl Coded for HostMsg {
             HostMsg::Light { .. } => 0x42,
             HostMsg::Config { .. } => 0x43,
             HostMsg::Ping { .. } => 0x44,
+            HostMsg::Icon { .. } => 0x45,
+            HostMsg::Pet { .. } => 0x46,
         }
     }
 }
@@ -94,6 +96,11 @@ pub fn encode<T: Serialize + Coded>(msg: &T) -> Vec<Vec<u8>> {
 /// 单个 JSON 消息 → 帧
 pub fn encode_one<T: Serialize + Coded>(msg: &T) -> Vec<u8> {
     encode(msg).pop().unwrap_or_else(|| make(msg.command(), b""))
+}
+
+/// 直接构造一帧（二进制负载用，不走 JSON）：负载最多 MAX_PAYLOAD 字节
+pub fn raw_frame(command: u8, payload: &[u8]) -> Vec<u8> {
+    make(command, payload)
 }
 
 fn ckp_crc(bytes: &[u8]) -> u32 {
@@ -212,6 +219,24 @@ mod tests {
         let msg = HostMsg::Screen { seq: 1, frame: ScreenFrame::default() };
         let frames = encode(&msg);
         assert!(frames.len() > 1, "屏幕帧应当分片");
+        let mut a = Assembler::default();
+        let mut out = None;
+        for f in &frames {
+            if let Some(m) = decode_host(&mut a, f) {
+                out = Some(m);
+            }
+        }
+        assert_eq!(out, Some(msg));
+    }
+
+    #[test]
+    fn icon_message_is_fragmented_and_round_trips() {
+        use base64::Engine;
+        let raw: Vec<u8> = (0..crate::ICON_BYTES).map(|i| (i * 7 % 256) as u8).collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(&raw);
+        let msg = HostMsg::Icon { seq: 5, id: 0xdead_beef, w: 24, h: 24, data };
+        let frames = encode(&msg);
+        assert!(frames.len() > 30, "1.7 KB 的图应分成几十帧，实际 {}", frames.len());
         let mut a = Assembler::default();
         let mut out = None;
         for f in &frames {

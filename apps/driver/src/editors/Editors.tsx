@@ -102,7 +102,12 @@ function ChordEditor({ index }: { index: number }) {
                   ))}
                 </div>
                 <span className="spacer" />
-                <button className="icon" title={tr("删除", "Delete")} onClick={() => { update((m) => { m.chords.splice(i, 1); }); select({ kind: "key", index: 0 }); }}>✕</button>
+                <button className="icon" title={tr("删除组合", "Delete chord")} onClick={() => { update((m) => { m.chords.splice(i, 1); }); select({ kind: "key", index: 0 }); }}>
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                    <line x1="2" y1="2" x2="10" y2="10" />
+                    <line x1="10" y1="2" x2="2" y2="10" />
+                  </svg>
+                </button>
               </div>
               {c.keys.length < 2 && <div className="bad">{tr("至少勾选两个键，否则保存时会被丢弃", "Pick at least two keys, otherwise it is dropped on save")}</div>}
               {dup && <div className="bad">{tr("和上面的组合重复，保存时只保留第一条", "Duplicate of an earlier chord; only the first is kept")}</div>}
@@ -191,7 +196,24 @@ export function KeysPage() {
                     {describeAction(c.action)}
                     {c.then.length > 0 && <span className="muted">{tr(` · 按住时改写 ${c.then.length} 个键`, ` · remaps ${c.then.length} key(s) while held`)}</span>}
                   </td>
-                  <td className="right">{changed && <span className="badge warn">{tr("未同步", "Unsynced")}</span>}</td>
+                  <td className="right" style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
+                    {changed && <span className="badge warn">{tr("未同步", "Unsynced")}</span>}
+                    <button
+                      className="icon"
+                      title={tr("删除组合", "Delete chord")}
+                      disabled={!editable}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        update((m) => { m.chords.splice(ci, 1); });
+                        select({ kind: "key", index: 0 });
+                      }}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                        <line x1="2" y1="2" x2="10" y2="10" />
+                        <line x1="10" y1="2" x2="2" y2="10" />
+                      </svg>
+                    </button>
+                  </td>
                 </tr>
               );
             })}

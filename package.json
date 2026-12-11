@@ -2,14 +2,11 @@
   "name": "ctrlvibe",
   "private": true,
   "workspaces": [
-    "apps/driver",
-    "apps/simulator"
+    "apps/driver"
   ],
   "scripts": {
     "dev:driver": "npm run tauri --workspace apps/driver -- dev",
-    "dev:sim": "npm run tauri --workspace apps/simulator -- dev",
     "build:driver": "npm run tauri --workspace apps/driver -- build",
-    "build:sim": "npm run tauri --workspace apps/simulator -- build",
     "typecheck": "npm run typecheck --workspaces",
     "test": "cargo test --workspace"
   }

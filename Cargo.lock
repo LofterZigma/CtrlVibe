@@ -871,18 +871,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ctrlvibe-simulator"
-version = "0.4.0"
-dependencies = [
- "ckp",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tokio",
-]
-
-[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

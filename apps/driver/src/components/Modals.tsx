@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useState, type ReactNode } from "react";
-import { api, errText, type Imported, type Settings, type Slot } from "../api";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, errText, type Imported, type Settings, type Slot, type WhisperDlProgress } from "../api";
 import { useApp } from "../state";
 import { tr } from "../i18n";
 import { Select } from "./Select";
@@ -217,10 +218,52 @@ const NATIVE_PRESETS = [
 export function VoiceForm({ onDone }: { onDone: () => void }) {
   const { settings, saveSettings, voice, refreshVoice, permOk, permWhy } = useApp();
   const [s, setS] = useState<Settings | null>(settings);
+  const [dlModel, setDlModel] = useState<"ggml-tiny" | "ggml-base">("ggml-tiny");
+  const [dlBusy, setDlBusy] = useState(false);
+  const [dlPct, setDlPct] = useState(0);
+  const [dlSource, setDlSource] = useState("");
+  const [dlMsg, setDlMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const unlistenRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    listen<WhisperDlProgress>("core://whisper-dl-progress", (ev) => {
+      if (cancelled) return;
+      const p = ev.payload;
+      setDlSource(new URL(p.source).hostname);
+      setDlPct(p.total > 0 ? Math.round((p.done / p.total) * 100) : 0);
+    }).then((unlisten) => {
+      if (cancelled) unlisten();
+      else unlistenRef.current = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      unlistenRef.current?.();
+    };
+  }, []);
+
   if (!s) return null;
   const v = s.voice;
   const setV = (patch: Partial<Settings["voice"]>) => setS({ ...s, voice: { ...v, ...patch } });
   const internalOk = permOk("microphone") && permOk("speechRecognition");
+
+  const startDownload = async () => {
+    setDlBusy(true);
+    setDlMsg(null);
+    setDlPct(0);
+    setDlSource("");
+    try {
+      const path = await api.whisperModelDownload(dlModel);
+      setV({ offline: { ...v.offline, modelPath: path } });
+      setDlMsg({ ok: true, text: tr(`已下载到 ${path}`, `Saved to ${path}`) });
+    } catch (e) {
+      setDlMsg({ ok: false, text: errText(e) });
+    } finally {
+      setDlBusy(false);
+      setDlPct(0);
+    }
+  };
+
   const pick = async (field: "exePath" | "modelPath") => {
     const p = await open({ multiple: false, directory: false });
     if (typeof p === "string") setV({ offline: { ...v.offline, [field]: p } });
@@ -344,6 +387,24 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
                 <input className="grow" value={v.offline.modelPath} placeholder="ggml-*.bin" onChange={(e) => setV({ offline: { ...v.offline, modelPath: e.target.value } })} />
                 <button onClick={() => pick("modelPath")}>{tr("浏览…", "Browse…")}</button>
               </div>
+              <div className="row">
+                <span className="label">{tr("一键下载", "Download model")}</span>
+                <Select
+                  value={dlModel}
+                  onChange={(e) => setDlModel(e.target.value as "ggml-tiny" | "ggml-base")}
+                  disabled={dlBusy}
+                >
+                  <option value="ggml-tiny">{tr("tiny（75 MB，速度快）", "tiny (75 MB, fast)")}</option>
+                  <option value="ggml-base">{tr("base（142 MB，中文更准）", "base (142 MB, better Chinese)")}</option>
+                </Select>
+                <button onClick={startDownload} disabled={dlBusy}>
+                  {dlBusy ? tr(`${dlPct}%${dlSource ? ` · ${dlSource}` : ""}`, `${dlPct}%${dlSource ? ` · ${dlSource}` : ""}`) : tr("下载", "Download")}
+                </button>
+              </div>
+              {dlBusy && dlPct > 0 && (
+                <progress value={dlPct} max={100} style={{ width: "100%", margin: "2px 0 4px" }} />
+              )}
+              {dlMsg && <p className="hint" style={{ color: dlMsg.ok ? "var(--ok)" : "var(--bad)" }}>{dlMsg.text}</p>}
               <div className="row">
                 <span className="label">{tr("语言", "Language")}</span>
                 <input className="narrow" value={v.offline.language} onChange={(e) => setV({ offline: { ...v.offline, language: e.target.value } })} />

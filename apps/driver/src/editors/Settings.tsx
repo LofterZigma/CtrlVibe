@@ -2,7 +2,6 @@ import { applyTheme, LANG, setLang, tr, type Lang, type Theme } from "../i18n";
 import { useApp } from "../state";
 import { Select } from "../components/Select";
 import { DeveloperSection } from "./Developer";
-import { PetSection } from "./Pets";
 
 const LANGS: { id: Lang; label: string }[] = [
   { id: "zh", label: "简体中文" },
@@ -61,7 +60,6 @@ export function SettingsPage({ children }: { children?: React.ReactNode }) {
           ))}
         </div>
       </div>
-      <PetSection />
       <DeveloperSection />
       {children}
     </div>

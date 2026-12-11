@@ -1,4 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { api, errText, type PetInfo } from "../api";
 import { tr } from "../i18n";
@@ -16,6 +17,7 @@ export function PetSection() {
   const [pending, setPending] = useState<PetInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [upload, setUpload] = useState<{ done: number; total: number } | null>(null);
 
   const refresh = async () => {
     const list = await api.petList().catch(() => [] as PetInfo[]);
@@ -29,6 +31,20 @@ export function PetSection() {
   useEffect(() => {
     if (expanded) refresh();
   }, [expanded]);
+
+  useEffect(() => {
+    const unlisten = listen<{ done: number; total: number }>("core://pet-upload-progress", (ev) => {
+      const { done, total } = ev.payload;
+      if (total === 0) return;
+      if (done >= total) {
+        setUpload(null);
+        setMsg({ ok: true, text: tr("宠物已同步到键盘", "Pet synced to keyboard") });
+      } else {
+        setUpload({ done, total });
+      }
+    });
+    return () => { unlisten.then((f) => f()); };
+  }, []);
 
   const inspect = async (p: string) => {
     setPath(p);
@@ -72,10 +88,11 @@ export function PetSection() {
     await refresh();
   };
 
-  /** 选中这只宠物：写进配置，键盘连上时会自动推送前几帧 */
+  /** 选中这只宠物：写进配置，键盘连上时会自动推送全部帧 */
   const usePet = (id: string) => {
     updateDraft((c) => ({ ...c, screen: { ...c.screen, petId: id } }));
-    setMsg({ ok: true, text: tr("已设为键盘宠物，键盘会收到前几帧动画", "Set as the keyboard pet; the first frames will be sent to the keyboard") });
+    setUpload(null);
+    setMsg({ ok: true, text: tr("已设为键盘宠物，正在向键盘同步…", "Set as keyboard pet, syncing to keyboard…") });
   };
   const frameStyle = (url: string, scale: number): React.CSSProperties => ({
     width: 192 * scale,
@@ -134,6 +151,12 @@ export function PetSection() {
                 </div>
               </div>
               <button onClick={confirm} disabled={busy}>{tr("确认导入", "Import")}</button>
+            </div>
+          )}
+          {upload && (
+            <div style={{ margin: "4px 0" }}>
+              <progress value={upload.done} max={upload.total} style={{ width: "100%" }} />
+              <p className="hint" style={{ margin: "2px 0 0" }}>{tr(`正在同步宠物到键盘 ${upload.done}/${upload.total} 帧…`, `Syncing pet to keyboard ${upload.done}/${upload.total} frames…`)}</p>
             </div>
           )}
           {msg && <p className="hint" style={{ color: msg.ok ? "var(--ok)" : "var(--bad)" }}>{msg.text}</p>}

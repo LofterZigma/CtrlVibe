@@ -260,7 +260,17 @@ export const api = {
   petCodexList: () => invoke<string[]>("pet_codex_list"),
   flashPlan: (path: string) => invoke<FlashPlan>("flash_plan", { path }),
   flashRun: (path: string, mode: FlashMode) => invoke<void>("flash_run", { path, mode }),
+  /** 一键下载 whisper ggml 模型（ggml-tiny / ggml-base），返回保存的绝对路径 */
+  whisperModelDownload: (model: "ggml-tiny" | "ggml-base") => invoke<string>("whisper_model_download", { model }),
 };
+
+/** whisper 模型下载进度事件 */
+export interface WhisperDlProgress {
+  model: string;
+  done: number;
+  total: number;
+  source: string;
+}
 
 // —— 开发者：刷本地固件（与 src-tauri/src/flash.rs 对应） ——
 

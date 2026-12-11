@@ -330,6 +330,97 @@ fn pet_codex_list() -> Vec<String> {
     pet::codex_pets()
 }
 
+// ———————————————————— 语音模型下载 ————————————————————
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct WhisperDlProgress {
+    model: String,
+    done: u64,
+    total: u64,
+    source: String,
+}
+
+/// 下载 whisper ggml 模型到 app 配置目录下的 models/ 子目录。
+/// 返回保存的绝对路径。进度通过 core://whisper-dl-progress 推给界面。
+/// model 可传 "ggml-tiny"（约 75 MB）或 "ggml-base"（约 142 MB）。
+#[tauri::command]
+async fn whisper_model_download(app: AppHandle, model: String) -> Result<String, String> {
+    use futures::StreamExt;
+    use std::io::Write;
+
+    let name = match model.as_str() {
+        "ggml-base" => "ggml-base",
+        _ => "ggml-tiny",
+    };
+    let filename = format!("{name}.bin");
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let models_dir = dir.join("models");
+    std::fs::create_dir_all(&models_dir).map_err(|e| e.to_string())?;
+    let dest = models_dir.join(&filename);
+
+    if let Ok(meta) = std::fs::metadata(&dest) {
+        if meta.len() > 1_000_000 {
+            return Ok(dest.to_string_lossy().into_owned());
+        }
+    }
+
+    let sources = [
+        format!("https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/{filename}"),
+        format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{filename}"),
+    ];
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(12))
+        .timeout(std::time::Duration::from_secs(600))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut last_err = String::new();
+    for source in &sources {
+        let _ = app.emit("core://whisper-dl-progress", &WhisperDlProgress {
+            model: name.into(), done: 0, total: 0, source: source.clone(),
+        });
+        let resp = match client.get(source).send().await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => { last_err = format!("HTTP {}", r.status()); continue; }
+            Err(e) => { last_err = e.to_string(); continue; }
+        };
+        let total = resp.content_length().unwrap_or(0);
+        let mut stream = resp.bytes_stream();
+        let tmp = dest.with_extension("part");
+        let mut file = match std::fs::File::create(&tmp) {
+            Ok(f) => f,
+            Err(e) => { last_err = e.to_string(); continue; }
+        };
+        let mut done: u64 = 0;
+        let mut ok = false;
+        loop {
+            match stream.next().await {
+                Some(Ok(chunk)) => {
+                    if let Err(e) = file.write_all(&chunk) {
+                        last_err = e.to_string();
+                        break;
+                    }
+                    done += chunk.len() as u64;
+                    let _ = app.emit("core://whisper-dl-progress", &WhisperDlProgress {
+                        model: name.into(), done, total, source: source.clone(),
+                    });
+                }
+                Some(Err(e)) => { last_err = e.to_string(); break; }
+                None => { ok = true; break; }
+            }
+        }
+        drop(file);
+        if ok {
+            std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+            return Ok(dest.to_string_lossy().into_owned());
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Err(format!("{}: {last_err}", tr("下载失败", "Download failed")))
+}
+
 // ———————————————————— 开发者：刷本地固件 ————————————————————
 
 /// 刷写前检查：要写哪些段、串口、Python、esptool
@@ -534,7 +625,8 @@ pub fn run() {
             pet_delete,
             pet_codex_list,
             flash_plan,
-            flash_run
+            flash_run,
+            whisper_model_download
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir().expect("找不到配置目录");

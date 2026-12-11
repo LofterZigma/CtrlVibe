@@ -8,6 +8,8 @@ import { Select } from "../components/Select";
 import { useEffect, useRef, useState } from "react";
 import type { Logo } from "@shared/protocol";
 import { IconCropper } from "./IconCropper";
+import { PresetIcons } from "./PresetIcons";
+import { PetSection } from "./Pets";
 import { iconCanvas } from "@shared/lcd";
 
 function Locked() {
@@ -350,6 +352,10 @@ export function ScreenEditor() {
         </p>
       </fieldset>
       <section className="block">
+        <h3>{tr("宠物", "Pet")}</h3>
+        <PetSection />
+      </section>
+      <section className="block">
         <h3>{tr("键盘当前显示", "Showing on the keyboard now")}</h3>
         {previewCleared && view?.link ? <p className="hint">{tr("已清空，等待下一次刷新。", "Cleared; waiting for the next update.")}</p> : <ScreenInfo frame={view?.link ? frame : null} />}
       </section>
@@ -404,6 +410,10 @@ export function ModeEditor() {
             ))}
           </div>
         </div>
+        <PresetIcons
+          current={editMode.icon}
+          onPick={(b64) => update((m) => { m.icon = b64; m.logo = "custom"; })}
+        />
         {editMode.icon && (
           <div className="row">
             <span className="label" />
@@ -412,7 +422,7 @@ export function ModeEditor() {
             <button onClick={() => update((m) => { m.icon = ""; if (m.logo === "custom") m.logo = "builtin"; })}>{tr("移除图片", "Remove")}</button>
           </div>
         )}
-        <p className="hint">{tr("小屏幕上模式名左侧的小图标。内置图标按名称匹配（Claude / Cursor / Codex）。", "The small icon left of the mode name on the keyboard screen. Built-in icons match by name (Claude / Cursor / Codex).")}</p>
+        <p className="hint">{tr("小屏幕上模式名左侧的小图标。内置图标按名称匹配（Claude / Cursor / Codex）；预选图标点一下即设为自定义。", "The small icon left of the mode name on the keyboard screen. Built-in icons match by name (Claude / Cursor / Codex); click a preset icon to use it as custom.")}</p>
         <h3>{tr("切换到这个模式时执行", "Run when switching to this mode")}</h3>
         <ActionEditor value={editMode.onActivate} onChange={(a) => update((m) => (m.onActivate = a))} />
         <div className="row gap-top">

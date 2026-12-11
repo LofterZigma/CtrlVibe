@@ -19,12 +19,15 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use crate::i18n::tr;
 
 /// 键盘端宠物的尺寸，必须和固件 ckp_link.h 里的 PET_W / PET_H 一致
+/// 总共要覆盖的槽数，等于固件 PET_TOTAL_FRAMES
+const PET_TOTAL_SLOTS: usize = 73;
 const PET_W: u32 = 76;
 const PET_H: u32 = 76;
-/// 每块负载：53 字节数据 + 8 字节头
-const PET_HDR: usize = 8;
+/// 每块负载：7 字节头（slot 2 + seq 4 + flag 1）+ 53 字节数据
+const PET_HDR: usize = 7;
 const PET_CHUNK: usize = 53;
 const PET_FLAG_LAST: u8 = 0x80;
+const PET_FRAME_BYTES: usize = 76 * 76 * 2; // 11552
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -112,6 +115,11 @@ pub struct Core {
     pub conn_ids: AtomicU64,
     /// 正在刷固件：设备循环暂停探测 USB，把串口让给 esptool
     pub flashing: AtomicBool,
+    /// 宠物推送正在进行：ticker 里的重入检查，防止并发推送互相覆盖
+    pet_pushing: AtomicBool,
+    /// 推送失败过的 (连接, 宠物)：不再自动重试，避免失败循环刷提示；
+    /// 换宠物或重连后重新尝试
+    pet_failed: Mutex<Option<(u64, String)>>,
     /// 已经给当前连接推送过的宠物 id；换了连接或换了宠物要重推
     pet_sent: Mutex<Option<(u64, String)>>,
     pending: Mutex<HashMap<u32, oneshot::Sender<Result<(), String>>>>,
@@ -193,6 +201,8 @@ impl Core {
             seq: AtomicU32::new(1),
             conn_ids: AtomicU64::new(1),
             flashing: AtomicBool::new(false),
+            pet_pushing: AtomicBool::new(false),
+            pet_failed: Mutex::new(None),
             pet_sent: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
         })
@@ -341,7 +351,7 @@ impl Core {
     }
 
     /// 自定义宠物：选中的宠物还没推给当前连接就推一次。
-    /// 整套帧要发十几秒，放到后台任务里做，不阻塞界面刷新。
+    /// 整套帧要发几分钟，放到后台任务里做，不阻塞界面刷新。
     fn send_pet_if_needed(self: &Arc<Self>) {
         let (pet_id, conn_id) = {
             let st = self.st.lock().unwrap();
@@ -355,6 +365,14 @@ impl Core {
         if self.pet_sent.lock().unwrap().as_ref() == Some(&(conn_id, pet_id.clone())) {
             return;
         }
+        // 已经在推送中，不重入
+        if self.pet_pushing.load(Ordering::Acquire) {
+            return;
+        }
+        // 同一连接上失败过的宠物不再自动重试，避免失败循环
+        if self.pet_failed.lock().unwrap().as_ref() == Some(&(conn_id, pet_id.clone())) {
+            return;
+        }
         let core = self.clone();
         let dir = self.store.pets_dir();
         tauri::async_runtime::spawn(async move {
@@ -362,8 +380,13 @@ impl Core {
         });
     }
 
-    /// 把宠物的每一帧拆成小块发出去。每帧之间等键盘确认，避免灌爆 USB 发送缓冲。
+    /// 把宠物的每一帧拆成小块发出去，始终覆盖全部 PET_TOTAL_SLOTS 个槽。
+    /// 实际帧数不足时补零帧，确保旧宠物的多余帧被清掉。
     async fn push_pet(&self, dir: std::path::PathBuf, pet_id: String, conn_id: u64) {
+        // 占住推送位：推送期间 ticker 不再启动新任务
+        if self.pet_pushing.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let frames = match tauri::async_runtime::spawn_blocking({
             let id = pet_id.clone();
             move || crate::pet::device_frames(&dir, &id, PET_W, PET_H)
@@ -371,31 +394,86 @@ impl Core {
         .await
         {
             Ok(Ok(f)) if !f.is_empty() => f,
-            _ => return,
-        };
-        for (slot, bytes) in frames.iter().enumerate() {
-            let (tx, live) = match self.conn.lock().unwrap().as_ref() {
-                Some(h) => (h.tx.clone(), h.id == conn_id),
-                None => return,
-            };
-            if !live {
+            Ok(Ok(_)) => {
+                self.toast("error", tr("宠物帧为空，请重新导入宠物", "Pet has no frames; reimport it"));
+                self.pet_pushing.store(false, Ordering::Release);
                 return;
             }
+            Ok(Err(e)) => {
+                self.toast("error", format!("{}: {e:#}", tr("宠物读取失败", "Failed to read pet")));
+                self.pet_pushing.store(false, Ordering::Release);
+                return;
+            }
+            Err(e) => {
+                self.toast("error", format!("{}: {e}", tr("宠物任务崩溃", "Pet task panicked")));
+                self.pet_pushing.store(false, Ordering::Release);
+                return;
+            }
+        };
+        let zero_frame = vec![0u8; PET_FRAME_BYTES];
+        let total = PET_TOTAL_SLOTS;
+        for slot in 0..total {
+            let tx = match self.conn.lock().unwrap().as_ref() {
+                Some(h) if h.id == conn_id => h.tx.clone(),
+                _ => {
+                    self.pet_pushing.store(false, Ordering::Release);
+                    return;
+                }
+            };
+            let _ = self.app.emit("core://pet-upload-progress", serde_json::json!({
+                "done": slot, "total": total
+            }));
+            let bytes: &[u8] = frames.get(slot).map(|v| v.as_slice()).unwrap_or(&zero_frame);
             let chunks: Vec<&[u8]> = bytes.chunks(PET_CHUNK).collect();
             let seq = self.next_seq();
+            let n = chunks.len();
+            let (ack_tx, ack_rx) = oneshot::channel();
+            self.pending.lock().unwrap().insert(seq, ack_tx);
             for (i, chunk) in chunks.iter().enumerate() {
-                let mut p = Vec::with_capacity(PET_HDR + PET_CHUNK);
+                let last = i + 1 == n;
+                let mut p = Vec::with_capacity(PET_HDR + chunk.len());
                 p.extend_from_slice(&(slot as u16).to_le_bytes());
                 p.extend_from_slice(&seq.to_le_bytes());
-                p.push(if i + 1 == chunks.len() { PET_FLAG_LAST } else { 0 });
+                p.push(if last { PET_FLAG_LAST } else { 0 });
                 p.extend_from_slice(chunk);
                 if tx.send(ckp::frame::raw_frame(0x46, &p)).is_err() {
+                    self.pending.lock().unwrap().remove(&seq);
+                    self.pet_pushing.store(false, Ordering::Release);
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
+            // 等键盘写完 SPIFFS 后回 ack（最多 8 秒）
+            match tokio::time::timeout(Duration::from_secs(8), ack_rx).await {
+                Ok(Ok(Ok(()))) => {
+                    if slot % 10 == 0 {
+                        log::info!("pet: slot {slot}/{total} acked");
+                    }
+                }
+                Ok(Ok(Err(e))) => {
+                    log::warn!("pet: slot {slot} rejected: {e}");
+                    self.pending.lock().unwrap().remove(&seq);
+                    *self.pet_failed.lock().unwrap() = Some((conn_id, pet_id.clone()));
+                    self.toast("error", t!("第 {slot} 帧被键盘拒绝：{e}", "Frame {slot} rejected: {e}"));
+                    self.pet_pushing.store(false, Ordering::Release);
+                    return;
+                }
+                _ => {
+                    log::warn!("pet: slot {slot} ack timeout (seq {seq})");
+                    self.pending.lock().unwrap().remove(&seq);
+                    *self.pet_failed.lock().unwrap() = Some((conn_id, pet_id.clone()));
+                    self.toast("error", t!("第 {slot} 帧没有应答，推送中止", "No ack for frame {slot}; upload stopped"));
+                    self.pet_pushing.store(false, Ordering::Release);
+                    return;
+                }
+            }
         }
+        // 完成
+        let _ = self.app.emit("core://pet-upload-progress", serde_json::json!({
+            "done": total, "total": total
+        }));
         *self.pet_sent.lock().unwrap() = Some((conn_id, pet_id));
+        self.pet_pushing.store(false, Ordering::Release);
     }
 
     /// 自定义图标键盘还没有的话先发过去，再发引用它的屏幕帧
@@ -840,5 +918,6 @@ pub async fn ticker(core: Arc<Core>) {
         t.tick().await;
         crate::voice::check_timeout(&core);
         core.refresh();
+        core.send_pet_if_needed();
     }
 }

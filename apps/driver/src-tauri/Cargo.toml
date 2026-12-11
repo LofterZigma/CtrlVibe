@@ -32,7 +32,7 @@ enigo = "0.6"
 cpal = "0.18"
 hound = "3.5"
 arboard = { version = "3", default-features = false }
-reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "native-tls", "stream"] }
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
 base64 = "0.22"
 # 解析宠物精灵图（Codex 宠物用 webp，截图常见 png / jpg）

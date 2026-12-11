@@ -1,29 +1,82 @@
-# CtrlVibe 键盘驱动 + K9 硬件模拟器
+<div align="center">
 
-按《CtrlVibe 软件开发需求清单 V4.0》实现的键盘驱动软件，以及一个模拟键盘硬件的程序，用来在没有实物时对接驱动。
+<img src="docs/icon.svg" width="160" alt="CtrlVibe logo" />
 
-- 框架：Tauri 2，前端 React + TypeScript（Vite），后端 Rust
-- 两个桌面程序：
-  - `apps/driver`：**CtrlVibe**，键盘驱动（需求的软件部分）
-  - `apps/simulator`：**CtrlVibe K9 模拟器**，模拟键盘硬件
-- 两者之间走同一套协议 CKP v1（`crates/ckp`，说明见 [docs/PROTOCOL.md](docs/PROTOCOL.md)）
+# CtrlVibe
+
+AI 键盘驱动 · Tauri 2 · Rust + React
+
+</div>
+
+CtrlVibe 是一款带屏幕、旋钮、拨杆和灯条的 AI 快捷键盘（ESP32-S3 固件 + USB/蓝牙双链路）配套的桌面驱动。所有配置在电脑上编辑，一键同步写进键盘；语音输入、AI 工具切换、宠物桌宠全部围绕实体按键完成。
+
+- **框架**：Tauri 2，前端 React + TypeScript（Vite），后端 Rust
+- **通信**：CKP v1 二进制协议，63 字节帧，USB CDC 优先、拔线自动切蓝牙、断线重连（`crates/ckp`，说明见 [docs/PROTOCOL.md](docs/PROTOCOL.md)）
 
 ```
-crates/ckp/            协议报文定义（Rust，两边共用）
-shared/                两边前端共用：协议类型、240×135 屏幕绘制、灯条动画
-apps/driver/           驱动
+crates/ckp/            协议报文定义（Rust）
+shared/                前端共用：协议类型、240×135 屏幕绘制、灯条动画
+apps/driver/
   src-tauri/src/
     engine.rs          核心：键盘事件分发、屏幕与灯效合成、同步
-    device.rs          连接管理：USB 优先、拔线切蓝牙、断线重连
-    actions.rs         单键/组合键/宏/启动应用/打开网址；粘贴写入
-    voice/             语音输入：录音、三种内部方式、输入法整理、提示词
-    config.rs ckf.rs   配置模型与 .ckf 导入导出（含旧版）
-    permissions.rs     权限实时状态与系统设置跳转（Windows / macOS）
-    secrets.rs         密钥存系统钥匙串
-  src/                 界面
-apps/simulator/        模拟器
-docs/                  协议、配置文件格式
+    device.rs         连接管理：USB 优先、拔线切蓝牙、断线重连
+    actions.rs        单键/组合键/宏/启动应用/打开网址；粘贴写入
+    voice/            语音输入：录音、三种内部方式、输入法整理、提示词
+    pet.rs            桌宠：按 hatch-pet 规范导入宠物图集
+    flash.rs          开发者选项：把固件刷进键盘（快速/稳妥两种方式）
+    config.rs ckf.rs  配置模型与 .ckf 导入导出（含旧版）
+    permissions.rs    权限实时状态与系统设置跳转（Windows / macOS）
+    secrets.rs        密钥存系统钥匙串
+  src/                界面（按键 / 旋钮 / 拨杆 / 灯效 / 屏幕 / 语音 / 宠物）
+  src/assets/logos/   20 个 AI 工具官方品牌 SVG（模式图标预设）
+docs/                 协议、配置文件格式、图标
 ```
+
+## 功能
+
+### 按键与旋钮
+
+- **九个可编程键**：单键、组合键、宏（按键/文字/等待）、启动应用、打开网址；「主键」在 Windows 是 Ctrl、macOS 是 ⌘；按住不放会持续按住
+- **旋钮**：默认转动切换 AI 工具（模式），按下进入工具后转动切换模型并执行切换动作；也可改为自定义动作
+- **三档拨杆**：每档有名称（权限档位）、灯色、一组动作，换档时屏幕和灯色立即更新
+
+### 屏幕与宠物
+
+- 240×135 屏幕内容在电脑端整屏合成后下发，断线时键盘只显示「未连接」
+- **模式图标**：内置图形之外，可以从本地图片裁剪，也可以一键选用 20 个 AI 工具官方品牌图标（Claude、ChatGPT、Gemini、DeepSeek、Qwen、Kimi、Grok、Mistral、Meta、Perplexity、HuggingFace、Ollama、Copilot、Cursor、VS Code、Codex、Windsurf、Zed、JetBrains、VSCodium）。图标自动缩放，保证外圈 25% 区域 ≥90% 透明，同步后直接显示在键盘屏幕的模式页
+- **桌宠**：按 ChatGPT / Codex 官方 hatch-pet 规范导入自定义宠物（8 列 × 11 行图集，idle / running / waving / jumping 等状态），驱动端裁帧转 RGB565 后写入键盘 SPIFFS，宠物在键盘屏幕上常驻播放；宠物设置在「屏幕」页
+
+### 灯效
+
+空闲、处理中、完成、错误、录音中、低电，每种状态可设颜色和效果。
+
+### 语音输入
+
+Record 键两种用法都支持：按一下开始、再按一下结束；或按住说话、松手结束。
+
+- **直出**：Gemini / OpenAI 兼容音频接口，一次请求直接产出整理后的文字
+- **转写后整理**：OpenAI 兼容 `/audio/transcriptions` 转写，再用云整理模型润色
+- **本机离线**：whisper.cpp 转写，不联网；模型缺失时在语音设置里一键下载（ggml tiny / base，hf-mirror.com 优先、huggingface.co 备源，带进度条，自动填充模型路径）
+- **免费输入法**：用微信或豆包输入法说出文字，选中后按快捷键或 Record 键，整理后替换原文
+- 整理失败或未登录时写入原始转写，不会什么都不写；提示词摘自 SpeakMore（MIT），覆盖删语气词、改口、成条、补标点分段
+
+### 同步模型
+
+- 改动存本地草稿，「同步」才写入键盘，底部常驻未同步条数，退出时提示
+- 后台持有连接，「编辑配置」时界面接管（按键只用来定位部件，不执行），退出编辑归还
+- 图标带 FNV-1a 哈希缓存键，内容变化时键盘端自动重传
+
+### 开发者选项
+
+在驱动里直接把本地编译的固件刷进键盘：快速模式一次 esptool 写完（几十秒），稳妥模式按 64 KB 分块、每块独立校验重试，能扛住 USB 复位。刷写期间驱动自动让出串口。
+
+### 其他
+
+- 五项权限每 2 秒刷新，点击跳转系统设置，未授权时对应按钮置灰说明
+- 导出 .ckf 配置文件（不含密钥），导入支持当前格式和旧版（[docs/CKF.md](docs/CKF.md)）
+- 密钥存系统钥匙串，不落盘
+- 关窗口缩到托盘/菜单栏；开机自启（Windows 启动项 / macOS LaunchAgent）
+- 中英文界面
 
 ## 运行
 
@@ -31,82 +84,26 @@ docs/                  协议、配置文件格式
 
 ```bash
 npm install
-npm run dev:sim      # 先开模拟器
-npm run dev:driver   # 再开驱动，约 1 秒内自动连上
-npm test             # Rust 单元测试
-npm run typecheck    # 两个前端的类型检查
+npm run dev:driver   # 开发模式
+npm test            # Rust 单元测试
+npm run typecheck   # 前端类型检查
 ```
 
 打包：
 
 ```bash
 npm run build:driver   # Windows：target/release/bundle/nsis/CtrlVibe_0.4.0_x64-setup.exe
-npm run build:sim
 ```
 
 macOS 上同样的命令生成 `.app` 和 `.dmg`。上架分发要签名公证：在 `apps/driver/src-tauri/tauri.conf.json` 的 `bundle.macOS.signingIdentity` 填开发者证书，并按 Tauri 文档设置 `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` 环境变量。
 
-## 模拟器怎么用
+Windows 上也可以直接双击仓库根目录的 `start.bat`：已编译就直接运行，没编译就自动装依赖并构建。
 
-模拟器窗口是一台 K9 键盘：左边 240×135 屏幕，中间九个键，右边旋钮和 Record 键，最右三档拨杆，底部灯条，顶上 USB 口。
+## 键盘固件
 
-| 操作 | 方法 |
-|---|---|
-| 按键、Record | 鼠标按下/松开（Record 可以点一下，也可以按住） |
-| 旋钮 | 拖动外圈或滚鼠标滚轮转动，按中心按下；旁边 ⟲ ⟳ 每次一格 |
-| 拨杆 | 点三档中的任一档 |
-| 插拔 USB 线 | 点顶上的 USB 口，或右侧「拔出/插入 USB 线」 |
-| 蓝牙 | 右侧「打开/关闭蓝牙」 |
-| 电量 | 右侧滑块；「模拟耗电」让不插线时慢慢掉电，到 0 关蓝牙 |
-
-模拟器窗口默认**不抢焦点**：点它的按键时，焦点留在原来的窗口，驱动模拟的按键和粘贴的文字会进到那个窗口，和用真键盘一样。关掉这个选项后可以用电脑键盘操作模拟器（1–9、空格、方向键、回车）。右侧还有协议日志、板载配置、设备信息。
-
-## 需求对照
-
-| 需求 | 实现 |
-|---|---|
-| 1 设备连接 | `device.rs`：每 0.8 秒探测，USB 优先；拔线自动切蓝牙；断线立即重连；12 秒无报文判定断线。实测启动后 0.7 秒连上 |
-| 2 按键映射 | 九个键可设为单键、组合键、宏（按键/文字/等待）、启动应用、打开网址；「主键」在 Windows 是 Ctrl、macOS 是 ⌘；单键和组合键按住不放会持续按住 |
-| 3 旋钮 | 默认转动切换 AI 工具（模式），按下进入工具后转动切换模型并执行该模型的切换动作；可改为自定义动作 |
-| 4 拨杆 | 三档，每档有名称（权限档位）、灯色、一组动作 |
-| 5 语音输入 | Record 两种用法都支持；整理后用粘贴写入光标处；每个模式可设语音键走向（写入 / 写入并回车 / 只放剪贴板） |
-| 6 屏幕显示 | 电脑合成整屏内容下发；断线时键盘只显示「未连接」 |
-| 7 灯效 | 空闲、处理中、完成、错误、录音中、低电，每种可设颜色和效果 |
-| 8 配置文件 | 导出 .ckf（不含密钥）；导入当前格式和旧版（见下方「需要确认」） |
-| 9 托盘与自启 | 关窗口缩到托盘/菜单栏；开机自启在托盘菜单和右侧面板（Windows 启动项，macOS LaunchAgent） |
-| 2.2 整理要求 | 云整理的提示词取自 SpeakMore（MIT），覆盖删语气词、改口、成条、补标点分段 |
-| 2.3 语音来源 | 内部语音转化：直出（Gemini / OpenAI 兼容音频）、转写后整理（OpenAI 兼容 `/audio/transcriptions` + 云整理）、本机离线（whisper.cpp）；免费输入法：选中文字后按快捷键或 Record，整理后替换 |
-| 2.4 文字写入 | 剪贴板 + 模拟 Ctrl+V / ⌘V，写完恢复剪贴板 |
-| 4.1 界面结构 | 首次引导四步；顶部栏；模式栏；配置区（点部件进入配置）；右侧检查面板；底部状态栏；「更多」菜单 |
-| 4.2 交互约定 | 改动存本地草稿，「同步」才写入键盘，底部常驻未同步条数，退出时提示；后台持有连接，「编辑配置」时界面接管（按键只用来定位部件，不执行），退出编辑归还；整理失败或未登录时写入原始转写 |
-| 4.3 权限检查 | 五项权限每 2 秒刷新，点击跳转系统设置；未授权时对应按钮置灰并说明 |
-| 5 双平台 | 粘贴键、自启方式、托盘形态按平台区分；macOS 权限用系统 API 查询 |
-
-## 已验证
-
-在 Windows 11 上用模拟器端到端跑过：
-
-- USB 连接、配置自动写入、拔线切蓝牙、重新插线切回 USB
-- 旋钮切模式、进入模型选择；拨杆换档后屏幕和灯色更新
-- 编辑配置时按键盘 K5，界面选中 K5 且不执行
-- 草稿改 2 处显示「2 项改动未同步」，同步后键盘存储 rev 变为 2、标签更新
-- 导出后导入，配置一致，文件里没有密钥
-- Record 点一下开始、再点一下结束；按住 1.5 秒松开结束；真实麦克风录音 → 本地模拟的转写和整理服务 → 写入剪贴板「我们后天下午开会。」
-- 整理服务返回 404、退出登录两种情况都写入了原始转写
-- 输入法来源：选中文字后按 Record，原文被替换成整理后的文字
-- 宏（粘贴中文 + 按键 + Shift 组合）写进输入框，结果正确
-- 低电（10%、未充电）时灯效切到低电闪烁
-- `cargo test`：13 个单元测试通过（协议编解码、配置差异计数、.ckf 往返与旧版解析、按键名解析、重采样与 WAV 编码）
-
-## 需要确认 / 尚未覆盖
-
-- **旧版 .ckf 格式**：需求文档没有给出旧版文件。目前按 JSON v3 和 INI v1/v2 两种推测格式实现（[docs/CKF.md](docs/CKF.md)），请提供一份真实旧文件以便对齐。
-- **macOS 未实机验证**：代码按平台分支写好了（⌘V、LaunchAgent、菜单栏、辅助功能/输入监控/麦克风/语音识别/蓝牙的权限查询），但只在 Windows 上编译运行过。
-- **真实硬件链路**：驱动目前通过本机端口连模拟器。接实物时替换 `device.rs` 的 `connect()` 为 HID / BLE 实现，协议不变。
-- **账号**：本期不做云端接口，「账号」指用户自己的整理模型服务（OpenAI 兼容接口 + 密钥），登录时发一次最小请求验证密钥。
-- **软件设置与键盘配置分开**：按键、旋钮、拨杆、灯条、屏幕、模式要同步才生效；语音来源、云整理、开机自启只影响电脑，改了立即生效。
-- **Windows 构建用的是 MinGW（GNU）工具链**：安装包里带 `WebView2Loader.dll`（Tauri 打包时自动放入）。`build.rs` 自己嵌入应用清单，这样 `cargo test` 生成的测试程序也能在 Windows 上启动。
+固件源码在 `9-Keyboard/9-Keyboard-firmware`（ESP32-S3，PlatformIO/Arduino + LVGL）。日常升级不必手动刷：把编译产物放在本地，用驱动的「开发者选项」页刷入即可。
 
 ## 致谢
 
-语音整理提示词摘自 [SpeakMore](https://github.com/zephyr4123/speakmore)（MIT License, Copyright (c) 2026 Zephyr Huang），见 `apps/driver/src-tauri/src/voice/prompts.rs`。
+- 语音整理提示词摘自 [SpeakMore](https://github.com/zephyr4123/speakmore)（MIT License, Copyright (c) 2026 Zephyr Huang），见 `apps/driver/src-tauri/src/voice/prompts.rs`
+- 预设 AI 图标来自各品牌官方 SVG（[svgl.app](https://svgl.app) 与 Simple Icons 收录版本）

@@ -117,6 +117,29 @@ pub enum VoiceRoute {
     Clipboard,
 }
 
+/// 组合键：同时按下 keys 里的所有键（0 起编号，对应 K1..K8）时执行 action，不再触发各键自己的动作
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Chord {
+    pub keys: Vec<u8>,
+    #[serde(default)]
+    pub label: String,
+    /// 凑齐时执行的动作；为空（none）时只作为「层」使用
+    #[serde(default)]
+    pub action: Action,
+    /// 按住这组键期间，下列键改为执行对应动作（例如 K4+K7 按住，再按 K8 = Ctrl+C）
+    #[serde(default)]
+    pub then: Vec<ChordThen>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChordThen {
+    pub key: u8,
+    #[serde(default)]
+    pub action: Action,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Mode {
@@ -131,6 +154,9 @@ pub struct Mode {
     /// 切换到这个模式时执行（可选）
     #[serde(default)]
     pub on_activate: Action,
+    /// 组合键（同时按下多个键）
+    #[serde(default)]
+    pub chords: Vec<Chord>,
     /// 小屏幕上模式名左侧的标志：内置 / 不显示 / 自定义图片
     #[serde(default)]
     pub logo: ckp::Logo,
@@ -290,6 +316,7 @@ fn claude_code() -> Mode {
         ],
         voice_route: VoiceRoute::Paste,
         on_activate: Action::None,
+        chords: vec![],
         logo: Default::default(),
         icon: String::new(),
     }
@@ -321,6 +348,7 @@ fn cursor() -> Mode {
         ],
         voice_route: VoiceRoute::Paste,
         on_activate: Action::None,
+        chords: vec![],
         logo: Default::default(),
         icon: String::new(),
     }
@@ -351,6 +379,7 @@ fn codex() -> Mode {
         ],
         voice_route: VoiceRoute::PasteEnter,
         on_activate: Action::None,
+        chords: vec![],
         logo: Default::default(),
         icon: String::new(),
     }
@@ -445,6 +474,24 @@ impl Config {
             }
             m.keys.resize_with(KEY_COUNT, KeyBinding::default);
             m.keys.truncate(KEY_COUNT);
+            // 组合键：键位排序去重，丢弃越界或不足两个键的，同一组键只留第一条
+            let mut seen_chords: Vec<Vec<u8>> = Vec::new();
+            m.chords.retain_mut(|c| {
+                c.keys.sort_unstable();
+                c.keys.dedup();
+                c.keys.retain(|k| (*k as usize) < KEY_COUNT);
+                let ck = c.keys.clone();
+                let mut tk = std::collections::HashSet::new();
+                c.then.retain(|t| (t.key as usize) < KEY_COUNT && !ck.contains(&t.key) && tk.insert(t.key));
+                // 只丢弃重复组合；不足两键的保留（用户可能还在编辑），引擎会跳过它们
+                if seen_chords.contains(&c.keys) {
+                    return false;
+                }
+                if c.keys.len() >= 2 {
+                    seen_chords.push(c.keys.clone());
+                }
+                true
+            });
             let defaults = [COLOR_SAFE, COLOR_ASK, COLOR_AUTO];
             while m.switch.len() < ckp::SWITCH_POSITIONS {
                 let n = m.switch.len();
@@ -514,6 +561,7 @@ impl Config {
                     n += m.switch.iter().zip(&o.switch).filter(|(a, b)| a != b).count();
                     n += (m.voice_route != o.voice_route) as usize;
                     n += (m.on_activate != o.on_activate) as usize;
+                    n += (m.chords != o.chords) as usize;
                     n += (m.logo != o.logo || m.icon != o.icon) as usize;
                 }
             }

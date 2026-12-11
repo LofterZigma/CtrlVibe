@@ -53,11 +53,105 @@ function KeyEditor({ index }: { index: number }) {
   );
 }
 
+function ChordEditor({ index }: { index: number }) {
+  const { editMode, select } = useApp();
+  const update = useModeUpdater();
+  const editable = useEditable();
+  if (!editMode) return null;
+  const chords = editMode.chords ?? [];
+  const keyIds = Array.from({ length: editMode.keys.length }, (_, i) => i);
+  const sig = (ks: number[]) => [...ks].sort((a, b) => a - b).join(",");
+  return (
+    <div>
+      <fieldset disabled={!editable}>
+        <h3>
+          {tr("组合键 ", "Chord ")}
+          {index + 1}
+          <span className="spacer" />
+        </h3>
+        <p className="hint">
+          {tr(
+            "同时按下勾选的几个键时，执行下面的动作，不再触发各键自己的动作。也可以把动作设为「无」，只把它当作一层：按住期间，再按其他键会改为执行指定动作（例如按住 K4+K7，再按 K8 = Ctrl+C）。判定窗口约 60 毫秒，要在这个时间内按齐。",
+            "Pressing the checked keys together runs the action below instead of each key's own action. Set the action to None to use the chord only as a layer: while it is held, other keys run the actions you list (e.g. hold K4+K7, then K8 = Ctrl+C). The keys must go down within about 60 ms."
+          )}
+        </p>
+        {chords.map((c, i) => {
+          if (i !== index) return null;
+          const dup = c.keys.length >= 2 && chords.some((o, j) => j < i && sig(o.keys) === sig(c.keys));
+          const free = keyIds.find((k) => !c.keys.includes(k) && !c.then.some((t) => t.key === k));
+          return (
+            <div key={i} style={{ borderTop: "1px solid rgba(128,128,128,.25)", paddingTop: 10, marginTop: 10 }}>
+              <div className="row">
+                <span className="label">{tr("同时按下", "Press together")}</span>
+                <div className="mods">
+                  {keyIds.map((k) => (
+                    <label key={k} className={`mod ${c.keys.includes(k) ? "on" : ""}`}>
+                      <input
+                        type="checkbox"
+                        checked={c.keys.includes(k)}
+                        onChange={() =>
+                          update((m) => {
+                            const x = m.chords[i];
+                            x.keys = x.keys.includes(k) ? x.keys.filter((y) => y !== k) : [...x.keys, k].sort((a, b) => a - b);
+                            x.then = x.then.filter((t) => !x.keys.includes(t.key));
+                          })
+                        }
+                      />
+                      K{k + 1}
+                    </label>
+                  ))}
+                </div>
+                <span className="spacer" />
+                <button className="icon" title={tr("删除", "Delete")} onClick={() => { update((m) => { m.chords.splice(i, 1); }); select({ kind: "key", index: 0 }); }}>✕</button>
+              </div>
+              {c.keys.length < 2 && <div className="bad">{tr("至少勾选两个键，否则保存时会被丢弃", "Pick at least two keys, otherwise it is dropped on save")}</div>}
+              {dup && <div className="bad">{tr("和上面的组合重复，保存时只保留第一条", "Duplicate of an earlier chord; only the first is kept")}</div>}
+              <div className="row">
+                <span className="label">{tr("名称", "Name")}</span>
+                <input value={c.label} maxLength={12} placeholder={tr("可选", "Optional")} onChange={(e) => update((m) => { m.chords[i].label = e.target.value; })} />
+              </div>
+              <ActionEditor value={c.action} onChange={(a) => update((m) => { m.chords[i].action = a; })} />
+              <div className="row">
+                <span className="label">{tr("按住期间", "While held")}</span>
+                <span className="hint">{tr("这些键改为执行下面的动作", "These keys run the actions below")}</span>
+                <span className="spacer" />
+                <button
+                  disabled={free === undefined}
+                  onClick={() => update((m) => { m.chords[i].then.push({ key: free ?? 0, action: { type: "combo", mods: ["mod"], key: "c" } }); })}
+                >
+                  {tr("+ 添加", "+ Add")}
+                </button>
+              </div>
+              {c.then.map((t, j) => (
+                <div key={j} className="row" style={{ alignItems: "flex-start" }}>
+                  <Select value={String(t.key)} onChange={(e) => update((m) => { m.chords[i].then[j].key = Number(e.target.value); })}>
+                    {keyIds
+                      .filter((k) => k === t.key || (!c.keys.includes(k) && !c.then.some((o) => o.key === k)))
+                      .map((k) => (
+                        <option key={k} value={String(k)}>K{k + 1}</option>
+                      ))}
+                  </Select>
+                  <ActionEditor value={t.action} allowNone={false} onChange={(a) => update((m) => { m.chords[i].then[j].action = a; })} />
+                  <button className="icon" title={tr("删除", "Delete")} onClick={() => update((m) => { m.chords[i].then.splice(j, 1); })}>✕</button>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </fieldset>
+    </div>
+  );
+}
+
 export function KeysPage() {
   const { editMode, applied, selection, select, pressed, permOk } = useApp();
+  const update = useModeUpdater();
+  const editable = useEditable();
   if (!editMode) return null;
   const synced = applied?.modes.find((m) => m.id === editMode.id);
   const current = selection.kind === "key" ? selection.index : 0;
+  const chords = editMode.chords ?? [];
+  const chordIdx = selection.kind === "key" && selection.chord !== undefined && chords[selection.chord] ? selection.chord : undefined;
   return (
     <div className="editor">
       <h2>
@@ -69,7 +163,7 @@ export function KeysPage() {
         <table className="table rows">
           <thead>
             <tr>
-              <th style={{ width: 48 }}>{tr("按键", "Keys")}</th>
+              <th style={{ width: 76 }}>{tr("按键", "Keys")}</th>
               <th style={{ width: 132 }}>{tr("名称", "Name")}</th>
               <th>{tr("动作", "Action")}</th>
               <th style={{ width: 74 }}></th>
@@ -79,7 +173,7 @@ export function KeysPage() {
             {editMode.keys.map((k, i) => {
               const changed = synced && JSON.stringify(synced.keys[i]) !== JSON.stringify(k);
               return (
-                <tr key={i} className={`${current === i ? "sel" : ""} ${pressed.has(`k${i}`) ? "hit" : ""}`} onClick={() => select({ kind: "key", index: i })}>
+                <tr key={i} className={`${chordIdx === undefined && current === i ? "sel" : ""} ${pressed.has(`k${i}`) ? "hit" : ""}`} onClick={() => select({ kind: "key", index: i })}>
                   <td className="mono">K{i + 1}</td>
                   <td>{k.label || <span className="muted">{tr("未命名", "Unnamed")}</span>}</td>
                   <td className={k.action.type === "none" ? "muted" : ""}>{describeAction(k.action)}</td>
@@ -87,10 +181,37 @@ export function KeysPage() {
                 </tr>
               );
             })}
+            {chords.map((c, ci) => {
+              const changed = synced && JSON.stringify(synced.chords?.[ci]) !== JSON.stringify(c);
+              return (
+                <tr key={`c${ci}`} className={chordIdx === ci ? "sel" : ""} onClick={() => select({ kind: "key", index: c.keys[0] ?? 0, chord: ci })}>
+                  <td className="mono">{c.keys.map((k) => `K${k + 1}`).join("+") || "—"}</td>
+                  <td>{c.label || <span className="muted">{tr("组合", "Chord")}</span>}</td>
+                  <td className={c.action.type === "none" ? "muted" : ""}>
+                    {describeAction(c.action)}
+                    {c.then.length > 0 && <span className="muted">{tr(` · 按住时改写 ${c.then.length} 个键`, ` · remaps ${c.then.length} key(s) while held`)}</span>}
+                  </td>
+                  <td className="right">{changed && <span className="badge warn">{tr("未同步", "Unsynced")}</span>}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+        <div className="row" style={{ marginTop: 8 }}>
+          <button
+            disabled={!editable}
+            onClick={() => {
+              update((m) => {
+                (m.chords ??= []).push({ keys: [], label: "", action: { type: "key", key: "enter" }, then: [] });
+              });
+              select({ kind: "key", index: 0, chord: chords.length });
+            }}
+          >
+            {tr("+ 添加组合键", "+ Add chord")}
+          </button>
+        </div>
       </div>
-      <KeyEditor index={current} />
+      {chordIdx === undefined ? <KeyEditor index={current} /> : <ChordEditor index={chordIdx} />}
     </div>
   );
 }

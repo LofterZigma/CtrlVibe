@@ -18,7 +18,7 @@ import { applyTheme, setLang } from "./i18n";
 import { tr } from "./i18n";
 
 export type Selection =
-  | { kind: "key"; index: number }
+  | { kind: "key"; index: number; chord?: number }
   | { kind: "knob" }
   | { kind: "switch" }
   | { kind: "lights" }

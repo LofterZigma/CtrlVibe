@@ -35,6 +35,18 @@ export interface SwitchPosition {
   actions: Action[];
 }
 export type VoiceRoute = "paste" | "pasteEnter" | "clipboard";
+/** 按住组合键期间，某个键改为执行的动作 */
+export interface ChordThen {
+  key: number;
+  action: Action;
+}
+/** 组合键：keys 为 0 起编号的键位（K1 = 0） */
+export interface Chord {
+  keys: number[];
+  label: string;
+  action: Action;
+  then: ChordThen[];
+}
 export interface Mode {
   id: string;
   name: string;
@@ -43,6 +55,7 @@ export interface Mode {
   switch: SwitchPosition[];
   voiceRoute: VoiceRoute;
   onActivate: Action;
+  chords: Chord[];
   /** 小屏幕上模式名左侧的标志：内置 / 不显示 / 自定义图片 */
   logo: Logo;
   /** 自定义图片：24×24 RGB565 小端字节的 base64，空表示没有 */

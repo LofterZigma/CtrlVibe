@@ -167,6 +167,7 @@ function Stage({ toolbar }: { toolbar: ReactNode }) {
     overlay,
     {
       selection,
+      chordKeys: selection.kind === "key" && selection.chord !== undefined ? editMode?.chords?.[selection.chord]?.keys ?? null : null,
       frame: view?.link && !previewCleared ? frame : null,
       light: view?.link ? light : null,
       pressed,

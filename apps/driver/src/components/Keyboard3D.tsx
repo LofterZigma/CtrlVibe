@@ -16,6 +16,8 @@ export type PartKey = "keys" | "knob" | "switch" | "lights" | "screen" | "mode" 
 
 export interface KeyboardState {
   selection: Selection;
+  /** 选中组合键时，它包含的键位（0 起编号）；否则为 null */
+  chordKeys: number[] | null;
   frame: ScreenFrame | null;
   light: LightCmd | null;
   pressed: Set<string>;
@@ -503,12 +505,16 @@ export function useKeyboard3D(
     const updateFrame = () => {
       const t = targetOf(stateRef.current.selection);
       // 框的尺寸只在切换选中项时算一次：旋钮一直在转、按键会按下，逐帧重算会让框不停放大缩小
-      const selKey = !t ? "none" : `${t.part}:${t.key ?? ""}`;
+      const ck = stateRef.current.chordKeys;
+      const selKey = !t ? "none" : `${t.part}:${t.key ?? ""}:${ck ? ck.join(",") : ""}`;
       if (selKey !== boxKey) {
         boxKey = selKey;
         let objs: THREE.Object3D[] | null = null;
         if (t) {
-          if (t.part === "keys" && t.key !== undefined) {
+          if (t.part === "keys" && ck && ck.length > 0) {
+            const gs = ck.map((k) => capOf(k)?.group).filter((g): g is THREE.Group => !!g);
+            objs = gs.length ? gs : [plateMesh];
+          } else if (t.part === "keys" && t.key !== undefined) {
             const c = capOf(t.key);
             objs = c ? [c.group] : [plateMesh];
           } else {
@@ -611,7 +617,10 @@ export function useKeyboard3D(
             paintLegend(c.cv, c.slot, text);
             c.tex.needsUpdate = true;
           }
-          const sel = s.selection.kind === "key" && s.selection.index === c.slot.idx;
+          const sel =
+            s.chordKeys && s.chordKeys.length > 0
+              ? s.chordKeys.includes(c.slot.idx as number)
+              : s.selection.kind === "key" && s.selection.index === c.slot.idx;
           c.mat.color.setHex(sel ? C.keycapSel : C.keycap);
         }
       }

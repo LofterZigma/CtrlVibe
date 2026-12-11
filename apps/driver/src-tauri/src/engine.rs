@@ -72,6 +72,16 @@ pub struct State {
     /// 完成、错误这类一闪而过的灯效
     pub flash: Option<(LightState, Instant)>,
     pub held: HashMap<u8, Action>,
+    /// 按下后还在等待判定是否组成组合键的键位
+    pub chord_pending: Vec<u8>,
+    /// 判定窗口的代数，旧的定时器据此作废
+    pub chord_gen: u64,
+    /// 正在按住的组合键（键位, 动作）
+    pub chord_held: Option<(Vec<u8>, Action)>,
+    /// 已被组合键吃掉的键位，松开时不再当单键处理
+    pub chord_suppressed: std::collections::HashSet<u8>,
+    /// 正在生效的「层」：组合键按住期间，then 里的键改执行对应动作
+    pub chord_layer: Option<(Vec<u8>, Vec<crate::config::ChordThen>)>,
     pub last_frame: Option<ScreenFrame>,
     pub last_light: Option<LightCmd>,
     /// 已经发给键盘的自定义图标编号；连接重建或强制刷新时清空，会重发
@@ -90,6 +100,18 @@ impl State {
     }
     pub fn unsynced(&self) -> usize {
         self.draft.diff_count(&self.applied.config)
+    }
+    /// 清掉所有按住状态，返回需要补发松开的动作
+    pub fn release_all(&mut self) -> Vec<Action> {
+        let mut v: Vec<Action> = self.held.drain().map(|(_, a)| a).collect();
+        if let Some((_, a)) = self.chord_held.take() {
+            v.push(a);
+        }
+        self.chord_pending.clear();
+        self.chord_suppressed.clear();
+        self.chord_layer = None;
+        self.chord_gen += 1;
+        v
     }
 }
 
@@ -185,6 +207,11 @@ impl Core {
             voice: Voice::default(),
             flash: None,
             held: HashMap::new(),
+            chord_pending: Vec::new(),
+            chord_gen: 0,
+            chord_held: None,
+            chord_suppressed: std::collections::HashSet::new(),
+            chord_layer: None,
             last_frame: None,
             last_light: None,
             icon_sent: None,
@@ -576,7 +603,7 @@ impl Core {
             st.link = None;
             st.device_rev_ok = false;
             st.knob_level = KnobLevel::Tool;
-            st.held.drain().map(|(_, a)| a).collect()
+            st.release_all()
         };
         // 断线时还按着的键要松开，免得卡住
         for a in released {
@@ -703,27 +730,144 @@ impl Core {
         }
     }
 
+    /// 按下单个键：执行它自己的动作并记为按住
+    fn press_single(self: &Arc<Self>, id: u8, action: Action) {
+        if action == Action::None || !self.can_inject() {
+            return;
+        }
+        match self.input.action_down(&action) {
+            Ok(()) => {
+                self.st.lock().unwrap().held.insert(id, action);
+            }
+            Err(e) => self.action_error(format!("K{}：{e}", id + 1)),
+        }
+    }
+
+    /// 判定窗口到期：还没凑成组合键的键位，各自按单键处理
+    fn flush_chord_pending(self: &Arc<Self>, gen: u64) {
+        let items: Vec<(u8, Action)> = {
+            let mut st = self.st.lock().unwrap();
+            if st.chord_gen != gen {
+                return;
+            }
+            let keys = std::mem::take(&mut st.chord_pending);
+            keys.into_iter()
+                .filter_map(|k| st.active_mode().and_then(|m| m.keys.get(k as usize)).map(|b| (k, b.action.clone())))
+                .collect()
+        };
+        for (k, a) in items {
+            self.press_single(k, a);
+        }
+    }
+
     fn on_key(self: &Arc<Self>, id: u8, down: bool) {
+        /// 同时按下的判定窗口：窗口内凑齐某个组合就触发组合，否则按单键处理
+        const CHORD_WINDOW_MS: u64 = 60;
         if down {
-            let action = {
-                let st = self.st.lock().unwrap();
-                st.active_mode().and_then(|m| m.keys.get(id as usize)).map(|k| k.action.clone())
-            };
-            let Some(action) = action else { return };
-            if action == Action::None {
-                return;
+            enum Step {
+                Single(Action),
+                Wait(u64),
+                Chord(Vec<u8>, Action),
             }
-            if !self.can_inject() {
-                return;
-            }
-            match self.input.action_down(&action) {
-                Ok(()) => {
-                    self.st.lock().unwrap().held.insert(id, action);
+            let step = {
+                let mut st = self.st.lock().unwrap();
+                // 层生效期间，被改写的键直接执行层里的动作
+                let layer_hit = st
+                    .chord_layer
+                    .as_ref()
+                    .and_then(|(_, then)| then.iter().find(|t| t.key == id))
+                    .map(|t| t.action.clone());
+                if let Some(a) = layer_hit {
+                    drop(st);
+                    self.press_single(id, a);
+                    return;
                 }
-                Err(e) => self.action_error(format!("K{}：{e}", id + 1)),
+                let mode = st.active_mode().cloned();
+                let chords = mode.as_ref().map(|m| m.chords.clone()).unwrap_or_default();
+                if !chords.iter().any(|c| c.keys.contains(&id)) {
+                    let a = mode.and_then(|m| m.keys.get(id as usize).map(|k| k.action.clone()));
+                    match a {
+                        Some(a) => Step::Single(a),
+                        None => return,
+                    }
+                } else {
+                    if !st.chord_pending.contains(&id) {
+                        st.chord_pending.push(id);
+                    }
+                    let hit: Option<(Vec<u8>, Action, Vec<crate::config::ChordThen>)> = chords
+                        .iter()
+                        .filter(|c| c.keys.iter().all(|k| st.chord_pending.contains(k)))
+                        .max_by_key(|c| c.keys.len())
+                        .map(|c| (c.keys.clone(), c.action.clone(), c.then.clone()));
+                    st.chord_gen += 1;
+                    match hit {
+                        Some((keys, action, then)) => {
+                            st.chord_pending.clear();
+                            if !then.is_empty() {
+                                st.chord_layer = Some((keys.clone(), then));
+                            }
+                            st.chord_suppressed.extend(keys.iter().copied());
+                            Step::Chord(keys, action)
+                        }
+                        None => Step::Wait(st.chord_gen),
+                    }
+                }
+            };
+            match step {
+                Step::Single(a) => self.press_single(id, a),
+                Step::Wait(gen) => {
+                    let me = self.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(CHORD_WINDOW_MS)).await;
+                        me.flush_chord_pending(gen);
+                    });
+                }
+                Step::Chord(keys, action) => {
+                    if action == Action::None || !self.can_inject() {
+                        return;
+                    }
+                    match self.input.action_down(&action) {
+                        Ok(()) => self.st.lock().unwrap().chord_held = Some((keys, action)),
+                        Err(e) => self.action_error(t!("组合键：{e}", "Chord: {e}")),
+                    }
+                }
             }
-        } else if let Some(a) = self.st.lock().unwrap().held.remove(&id) {
-            self.input.action_up(&a);
+        } else {
+            enum Up {
+                Chord(Option<Action>),
+                Tap(Action),
+                Release(Option<Action>),
+            }
+            let up = {
+                let mut st = self.st.lock().unwrap();
+                if st.chord_suppressed.remove(&id) {
+                    if st.chord_layer.as_ref().is_some_and(|(ks, _)| ks.contains(&id)) {
+                        st.chord_layer = None;
+                    }
+                    let a = if st.chord_held.as_ref().is_some_and(|(ks, _)| ks.contains(&id)) {
+                        st.chord_held.take().map(|(_, a)| a)
+                    } else {
+                        None
+                    };
+                    Up::Chord(a)
+                } else if let Some(p) = st.chord_pending.iter().position(|k| *k == id) {
+                    // 窗口内就松开了：当作一次单键点按
+                    st.chord_pending.remove(p);
+                    let a = st.active_mode().and_then(|m| m.keys.get(id as usize)).map(|b| b.action.clone());
+                    Up::Tap(a.unwrap_or(Action::None))
+                } else {
+                    Up::Release(st.held.remove(&id))
+                }
+            };
+            match up {
+                Up::Chord(Some(a)) | Up::Release(Some(a)) => self.input.action_up(&a),
+                Up::Tap(a) if a != Action::None && self.can_inject() => {
+                    if let Err(e) = self.input.action_tap(&a) {
+                        self.action_error(format!("K{}：{e}", id + 1));
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -891,7 +1035,7 @@ impl Core {
                 return;
             }
             st.control = c;
-            st.held.drain().map(|(_, a)| a).collect()
+            st.release_all()
         };
         for a in released {
             self.input.action_up(&a);

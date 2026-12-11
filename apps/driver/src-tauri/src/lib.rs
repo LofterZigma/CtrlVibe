@@ -449,6 +449,27 @@ async fn esptool_download(app: AppHandle) -> Result<String, String> {
         .map_err(|e| format!("{e:#}"))
 }
 
+/// esptool 是否已下载（不依赖固件文件）
+#[tauri::command]
+fn esptool_status(app: AppHandle) -> bool {
+    flash::esptool_installed(&esptool_dir(&app))
+}
+
+/// 验证已下载的 esptool 能否运行，返回版本文本
+#[tauri::command]
+async fn esptool_verify(app: AppHandle) -> Result<String, String> {
+    let dir = esptool_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || flash::esptool_verify(&dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// 删除已下载的 esptool
+#[tauri::command]
+fn esptool_delete(app: AppHandle) -> Result<(), String> {
+    flash::esptool_remove(&esptool_dir(&app)).map_err(|e| e.to_string())
+}
+
 /// 刷写本地固件。期间暂停探测 USB 并断开键盘，进度通过 core://flash-progress 推给界面
 #[tauri::command]
 async fn flash_run(app: AppHandle, core: CoreState<'_>, path: String, mode: flash::FlashMode) -> Result<(), String> {
@@ -645,6 +666,9 @@ pub fn run() {
             pet_codex_list,
             flash_plan,
             esptool_download,
+            esptool_status,
+            esptool_verify,
+            esptool_delete,
             flash_run,
             whisper_model_download
         ])

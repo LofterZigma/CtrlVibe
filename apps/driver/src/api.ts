@@ -261,6 +261,9 @@ export const api = {
   flashPlan: (path: string) => invoke<FlashPlan>("flash_plan", { path }),
   flashRun: (path: string, mode: FlashMode) => invoke<void>("flash_run", { path, mode }),
   esptoolDownload: () => invoke<string>("esptool_download"),
+  esptoolStatus: () => invoke<boolean>("esptool_status"),
+  esptoolVerify: () => invoke<string>("esptool_verify"),
+  esptoolDelete: () => invoke<void>("esptool_delete"),
   /** 一键下载 whisper ggml 模型（ggml-tiny / ggml-base），返回保存的绝对路径 */
   whisperModelDownload: (model: "ggml-tiny" | "ggml-base") => invoke<string>("whisper_model_download", { model }),
 };

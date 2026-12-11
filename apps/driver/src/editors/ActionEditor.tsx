@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ACTION_TYPE_LABEL,
   api,
@@ -51,19 +51,35 @@ export function KeyCapture({
   disabled?: boolean;
 }) {
   const [listening, setListening] = useState(false);
+  // 按下期间暂存的组合；全部松开后才提交
+  const pending = useRef<{ mods: Mod[]; key: string } | null>(null);
+  // 当前按住的非修饰键
+  const held = useRef(new Set<string>());
+  const stop = () => {
+    pending.current = null;
+    held.current.clear();
+    setListening(false);
+  };
+  const isModKey = (k: string) => k === "Control" || k === "Shift" || k === "Alt" || k === "Meta";
   return (
     <button
       type="button"
       className={`capture ${listening ? "listening" : ""}`}
       disabled={disabled}
-      onClick={() => setListening(true)}
-      onBlur={() => setListening(false)}
+      onClick={() => {
+        pending.current = null;
+        held.current.clear();
+        setListening(true);
+      }}
+      onBlur={stop}
       onKeyDown={(e) => {
         if (!listening) return;
         e.preventDefault();
         e.stopPropagation();
+        if (e.repeat || isModKey(e.key)) return;
         const key = keyFromEvent(e);
         if (!key) return;
+        held.current.add(e.code);
         const m: Mod[] = [];
         if (allowMods) {
           if (onMac() ? e.metaKey : e.ctrlKey) m.push("mod");
@@ -72,11 +88,24 @@ export function KeyCapture({
           if (e.shiftKey) m.push("shift");
           if (e.altKey) m.push("alt");
         }
-        onChange(m, key);
-        setListening(false);
+        pending.current = { mods: m, key };
+      }}
+      onKeyUp={(e) => {
+        if (!listening) return;
+        e.preventDefault();
+        e.stopPropagation();
+        held.current.delete(e.code);
+        const anyMod = e.ctrlKey || e.metaKey || e.altKey || e.shiftKey;
+        // macOS 按住 ⌘ 时字母键不会触发 keyup，所以松开修饰键也算结束
+        const done = held.current.size === 0 || isModKey(e.key);
+        if (pending.current && !anyMod && done) {
+          const p = pending.current;
+          stop();
+          onChange(p.mods, p.key);
+        }
       }}
     >
-      {listening ? tr("按下按键…", "Press a key…") : comboText(allowMods ? mods : [], keyValue)}
+      {listening ? tr("按下按键或组合键，松开后记录…", "Press a key or combo, release to record…") : comboText(allowMods ? mods : [], keyValue)}
     </button>
   );
 }

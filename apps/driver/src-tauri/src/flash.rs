@@ -191,10 +191,59 @@ fn extract_targz_inner(src: &Path, inner_path: &str, dest: &Path) -> Result<()> 
 
 /// 检查已下载的 esptool 能否运行（打印版本号）
 fn esptool_ok(exe: &Path) -> bool {
+    esptool_probe(exe).is_ok()
+}
+
+/// 同 esptool_ok，但失败时返回具体原因（启动错误，或退出码加 stderr）
+fn esptool_probe(exe: &Path) -> std::result::Result<(), String> {
     let mut cmd = Command::new(exe);
-    cmd.arg("--version").stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.arg("version").stdout(Stdio::piped()).stderr(Stdio::piped());
     hide_window(&mut cmd);
-    cmd.status().map_or(false, |s| s.success())
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr);
+        Err(format!("exit {:?}: {}", out.status.code(), msg.trim()))
+    }
+}
+
+/// esptool 是否已下载（可执行文件和完成标记都在）
+pub fn esptool_installed(esptool_dir: &Path) -> bool {
+    esptool_exe(esptool_dir).is_file() && esptool_dir.join(format!("{}.ok", ESPTOOL_VERSION)).is_file()
+}
+
+/// 实际运行一次 esptool version，成功返回版本文本，失败返回原因
+pub fn esptool_verify(esptool_dir: &Path) -> std::result::Result<String, String> {
+    let exe = esptool_exe(esptool_dir);
+    if !exe.is_file() {
+        return Err(tr("esptool 尚未下载", "esptool is not downloaded").to_string());
+    }
+    let mut cmd = Command::new(&exe);
+    cmd.arg("version").stdout(Stdio::piped()).stderr(Stdio::piped());
+    hide_window(&mut cmd);
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).last().unwrap_or("");
+        Ok(line.to_string())
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr);
+        Err(format!("exit {:?}: {}", out.status.code(), msg.trim()))
+    }
+}
+
+/// 删除已下载的 esptool（可执行文件和完成标记）
+pub fn esptool_remove(esptool_dir: &Path) -> std::io::Result<()> {
+    let exe = esptool_exe(esptool_dir);
+    if exe.is_file() {
+        std::fs::remove_file(&exe)?;
+    }
+    let marker = esptool_dir.join(format!("{}.ok", ESPTOOL_VERSION));
+    if marker.is_file() {
+        std::fs::remove_file(&marker)?;
+    }
+    Ok(())
 }
 
 /// 下载当前平台版 esptool 到 esptool_dir。已能运行时直接返回路径。
@@ -271,18 +320,20 @@ pub async fn download_esptool(
         } else {
             extract_targz_inner(&archive, &asset.inner_path, &extracted)
         };
+        // 包已下载完成：之后的解压 / 校验失败不是网络问题，换源重下没有意义，直接报出原因
         if let Err(e) = unpack {
-            last_err = format!("{e:#}");
             let _ = std::fs::remove_file(&archive);
-            continue;
+            bail!("{}: {e:#}", tr("解压 esptool 失败", "Failed to extract esptool"));
         }
         let _ = std::fs::rename(&extracted, &exe);
         let _ = std::fs::remove_file(&archive);
-        if esptool_ok(&exe) {
-            let _ = std::fs::write(&marker, b"ok");
-            return Ok(exe);
+        match esptool_probe(&exe) {
+            Ok(()) => {
+                let _ = std::fs::write(&marker, b"ok");
+                return Ok(exe);
+            }
+            Err(e) => bail!("{}: {e}", tr("下载的 esptool 无法运行", "The downloaded esptool does not run")),
         }
-        last_err = tr("下载的 esptool 无法运行", "The downloaded esptool does not run").into();
     }
     bail!(t!("下载 esptool 失败：{last_err}", "Failed to download esptool: {last_err}"))
 }

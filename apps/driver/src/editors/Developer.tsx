@@ -42,6 +42,8 @@ export function DeveloperSection() {
   const [dlBusy, setDlBusy] = useState(false);
   const [dlProg, setDlProg] = useState<EsptoolDlProgress | null>(null);
   const [dlResult, setDlResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [installed, setInstalled] = useState(false);
+  const [toolBusy, setToolBusy] = useState(false);
 
   // ——— 固件刷写 ———
   const [path, setPath] = useState("");
@@ -67,6 +69,12 @@ export function DeveloperSection() {
     };
   }, []);
 
+  const refreshInstalled = () => api.esptoolStatus().then(setInstalled).catch(() => setInstalled(false));
+
+  useEffect(() => {
+    refreshInstalled();
+  }, []);
+
   const refreshPlan = (p: string) =>
     api.flashPlan(p).then(setPlan).catch((e) => setResult({ ok: false, text: errText(e) }));
 
@@ -86,12 +94,41 @@ export function DeveloperSection() {
     try {
       await api.esptoolDownload();
       setDlResult({ ok: true, text: tr("esptool 下载完成", "esptool downloaded") });
+      refreshInstalled();
       if (path) refreshPlan(path);
     } catch (e) {
       setDlResult({ ok: false, text: errText(e) });
     } finally {
       setDlBusy(false);
       setDlProg(null);
+    }
+  };
+
+  const verifyEsptool = async () => {
+    setToolBusy(true);
+    setDlResult(null);
+    try {
+      const ver = await api.esptoolVerify();
+      setDlResult({ ok: true, text: tr(`esptool 可用：${ver}`, `esptool works: ${ver}`) });
+    } catch (e) {
+      setDlResult({ ok: false, text: errText(e) });
+    } finally {
+      setToolBusy(false);
+    }
+  };
+
+  const deleteEsptool = async () => {
+    setToolBusy(true);
+    setDlResult(null);
+    try {
+      await api.esptoolDelete();
+      setDlResult({ ok: true, text: tr("esptool 已删除", "esptool deleted") });
+    } catch (e) {
+      setDlResult({ ok: false, text: errText(e) });
+    } finally {
+      setToolBusy(false);
+      refreshInstalled();
+      if (path) refreshPlan(path);
     }
   };
 
@@ -114,7 +151,7 @@ export function DeveloperSection() {
 
   const ready = !!plan && plan.problems.length === 0 && plan.parts.length > 0;
   const hint = MODES.find((m) => m.id === mode)!.hint;
-  const esptoolReady = !!plan?.esptool;
+  const esptoolReady = installed;
 
   return (
     <>
@@ -138,7 +175,7 @@ export function DeveloperSection() {
                   ? tr("esptool 已就绪", "esptool is ready")
                   : plan
                   ? tr(`需要下载 ${plan.esptoolAsset}`, `Need to download ${plan?.esptoolAsset}`)
-                  : tr("选择固件文件后可检查状态", "Pick a firmware file to check status")}
+                  : tr("尚未下载 esptool", "esptool is not downloaded")}
               </p>
               {dlProg && dlProg.total > 0 && (
                 <>
@@ -157,13 +194,20 @@ export function DeveloperSection() {
                 </p>
               )}
             </div>
-            <button onClick={downloadEsptool} disabled={dlBusy || busy}>
-              {dlBusy
-                ? tr("下载中…", "Downloading…")
-                : esptoolReady
-                ? tr("重新下载", "Re-download")
-                : tr("下载 esptool", "Download esptool")}
-            </button>
+            {esptoolReady && !dlBusy ? (
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={verifyEsptool} disabled={toolBusy || busy}>
+                  {toolBusy ? tr("处理中…", "Working…") : tr("验证可用性", "Verify")}
+                </button>
+                <button onClick={deleteEsptool} disabled={toolBusy || busy}>
+                  {tr("删除", "Delete")}
+                </button>
+              </div>
+            ) : (
+              <button onClick={downloadEsptool} disabled={dlBusy || busy}>
+                {dlBusy ? tr("下载中…", "Downloading…") : tr("下载 esptool", "Download esptool")}
+              </button>
+            )}
           </div>
 
           {/* ——— 固件文件 ——— */}

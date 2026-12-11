@@ -260,6 +260,7 @@ export const api = {
   petCodexList: () => invoke<string[]>("pet_codex_list"),
   flashPlan: (path: string) => invoke<FlashPlan>("flash_plan", { path }),
   flashRun: (path: string, mode: FlashMode) => invoke<void>("flash_run", { path, mode }),
+  esptoolDownload: () => invoke<string>("esptool_download"),
   /** 一键下载 whisper ggml 模型（ggml-tiny / ggml-base），返回保存的绝对路径 */
   whisperModelDownload: (model: "ggml-tiny" | "ggml-base") => invoke<string>("whisper_model_download", { model }),
 };
@@ -284,14 +285,20 @@ export interface FlashPart {
 export interface FlashPlan {
   parts: FlashPart[];
   port: string | null;
-  python: string | null;
   esptool: string | null;
+  /** 当前平台对应的 esptool 资产文件名，如 esptool-v5.7.0-windows-amd64.zip */
+  esptoolAsset: string;
   /** 非空时不能开始刷写 */
   problems: string[];
 }
 export interface FlashProgress {
   percent: number;
   line: string;
+}
+export interface EsptoolDlProgress {
+  done: number;
+  total: number;
+  source: string;
 }
 
 export function errText(e: unknown): string {

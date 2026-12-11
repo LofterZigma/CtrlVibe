@@ -423,10 +423,30 @@ async fn whisper_model_download(app: AppHandle, model: String) -> Result<String,
 
 // ———————————————————— 开发者：刷本地固件 ————————————————————
 
-/// 刷写前检查：要写哪些段、串口、Python、esptool
+fn esptool_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path().app_config_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join("esptool")
+}
+
+fn resource_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path().resource_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+}
+
+/// 刷写前检查：要写哪些段、串口、esptool 状态
 #[tauri::command]
-fn flash_plan(path: String) -> flash::FlashPlan {
-    flash::plan(std::path::Path::new(&path))
+fn flash_plan(app: AppHandle, path: String) -> flash::FlashPlan {
+    flash::plan(std::path::Path::new(&path), &resource_dir(&app), &esptool_dir(&app))
+}
+
+/// 下载当前平台的 esptool，进度通过 core://esptool-dl-progress 推送
+#[tauri::command]
+async fn esptool_download(app: AppHandle) -> Result<String, String> {
+    let dir = esptool_dir(&app);
+    flash::download_esptool(&app, &dir)
+        .await
+        .map(|p| p.display().to_string())
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// 刷写本地固件。期间暂停探测 USB 并断开键盘，进度通过 core://flash-progress 推给界面
@@ -438,9 +458,8 @@ async fn flash_run(app: AppHandle, core: CoreState<'_>, path: String, mode: flas
         return Err(tr("已经在刷写了", "Already flashing").into());
     }
     core.disconnect();
-    // 等驱动把串口真正关掉
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-    let plan = flash::plan(std::path::Path::new(&path));
+    let plan = flash::plan(std::path::Path::new(&path), &resource_dir(&app), &esptool_dir(&app));
     let emitter = app.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
         flash::run(&plan, mode, &mut |p| {
@@ -625,6 +644,7 @@ pub fn run() {
             pet_delete,
             pet_codex_list,
             flash_plan,
+            esptool_download,
             flash_run,
             whisper_model_download
         ])

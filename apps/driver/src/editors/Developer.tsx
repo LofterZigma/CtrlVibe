@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
-import { api, errText, type FlashMode, type FlashPlan, type FlashProgress } from "../api";
+import { api, errText, type EsptoolDlProgress, type FlashMode, type FlashPlan, type FlashProgress } from "../api";
 import { tr } from "../i18n";
 
 const MODES: { id: FlashMode; label: string; hint: string }[] = [
@@ -10,7 +10,7 @@ const MODES: { id: FlashMode; label: string; hint: string }[] = [
     label: tr("稳妥", "Safe"),
     hint: tr(
       "用芯片 ROM 引导程序、115200 波特率，按 64 KB 分块写，每块单独校验，掉线只重写那一块。约 3–5 分钟，USB 不稳也能刷完。",
-      "Uses the chip's ROM loader at 115200 baud, writing 64 KB chunks that are verified one by one; a dropout only retries that chunk. About 3–5 minutes, survives an unstable USB link.",
+      "Uses the chip's ROM loader at 115200 baud, writing 64 KB chunks verified one by one; a dropout only retries that chunk. About 3–5 minutes, survives an unstable USB link.",
     ),
   },
   {
@@ -27,8 +27,23 @@ function size(n: number) {
   return n >= 1048576 ? `${(n / 1048576).toFixed(2)} MB` : `${(n / 1024).toFixed(1)} KB`;
 }
 
+function ProgressBar({ percent }: { percent: number }) {
+  return (
+    <div style={{ height: 6, borderRadius: 3, background: "var(--line)", overflow: "hidden", margin: "4px 0 6px" }}>
+      <div style={{ width: `${percent}%`, height: "100%", background: "var(--accent)", transition: "width .2s" }} />
+    </div>
+  );
+}
+
 export function DeveloperSection() {
   const [expanded, setExpanded] = useState(false);
+
+  // ——— esptool 下载 ———
+  const [dlBusy, setDlBusy] = useState(false);
+  const [dlProg, setDlProg] = useState<EsptoolDlProgress | null>(null);
+  const [dlResult, setDlResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // ——— 固件刷写 ———
   const [path, setPath] = useState("");
   const [plan, setPlan] = useState<FlashPlan | null>(null);
   const [mode, setMode] = useState<FlashMode>("safe");
@@ -39,16 +54,21 @@ export function DeveloperSection() {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    const off = listen<FlashProgress>("core://flash-progress", (e) => {
+    const offFlash = listen<FlashProgress>("core://flash-progress", (e) => {
       setProg(e.payload);
       setLog((l) => [...l.slice(-7), e.payload.line]);
     });
+    const offDl = listen<EsptoolDlProgress>("core://esptool-dl-progress", (e) => {
+      setDlProg(e.payload);
+    });
     return () => {
-      off.then((f) => f());
+      offFlash.then((f) => f());
+      offDl.then((f) => f());
     };
   }, []);
 
-  const check = (p: string) => api.flashPlan(p).then(setPlan).catch((e) => setResult({ ok: false, text: errText(e) }));
+  const refreshPlan = (p: string) =>
+    api.flashPlan(p).then(setPlan).catch((e) => setResult({ ok: false, text: errText(e) }));
 
   const pick = async () => {
     const p = await open({ multiple: false, filters: [{ name: tr("固件", "Firmware"), extensions: ["bin"] }] });
@@ -56,7 +76,23 @@ export function DeveloperSection() {
     setPath(p);
     setResult(null);
     setConfirming(false);
-    check(p);
+    refreshPlan(p);
+  };
+
+  const downloadEsptool = async () => {
+    setDlBusy(true);
+    setDlResult(null);
+    setDlProg({ done: 0, total: 0, source: "" });
+    try {
+      await api.esptoolDownload();
+      setDlResult({ ok: true, text: tr("esptool 下载完成", "esptool downloaded") });
+      if (path) refreshPlan(path);
+    } catch (e) {
+      setDlResult({ ok: false, text: errText(e) });
+    } finally {
+      setDlBusy(false);
+      setDlProg(null);
+    }
   };
 
   const start = async () => {
@@ -72,12 +108,13 @@ export function DeveloperSection() {
       setResult({ ok: false, text: errText(e) });
     } finally {
       setBusy(false);
-      check(path);
+      refreshPlan(path);
     }
   };
 
   const ready = !!plan && plan.problems.length === 0 && plan.parts.length > 0;
   const hint = MODES.find((m) => m.id === mode)!.hint;
+  const esptoolReady = !!plan?.esptool;
 
   return (
     <>
@@ -86,12 +123,50 @@ export function DeveloperSection() {
           <b>{tr("开发者选项", "Developer options")}</b>
           <p className="hint">{tr("把本地编译的固件刷进键盘。刷写期间驱动会暂时断开键盘。", "Flash a locally built firmware to the keyboard. The driver disconnects from the keyboard while flashing.")}</p>
         </div>
-        <button onClick={() => setExpanded(!expanded)} disabled={busy}>
+        <button onClick={() => setExpanded(!expanded)} disabled={busy || dlBusy}>
           {expanded ? tr("收起", "Hide") : tr("展开", "Show")}
         </button>
       </div>
       {expanded && (
         <>
+          {/* ——— esptool 下载 ——— */}
+          <div className="setting">
+            <div>
+              <b>{tr("刷写工具 (esptool)", "Flash tool (esptool)")}</b>
+              <p className="hint">
+                {esptoolReady
+                  ? tr("esptool 已就绪", "esptool is ready")
+                  : plan
+                  ? tr(`需要下载 ${plan.esptoolAsset}`, `Need to download ${plan?.esptoolAsset}`)
+                  : tr("选择固件文件后可检查状态", "Pick a firmware file to check status")}
+              </p>
+              {dlProg && dlProg.total > 0 && (
+                <>
+                  <ProgressBar percent={Math.round((dlProg.done / dlProg.total) * 100)} />
+                  <p className="hint" style={{ margin: 0 }}>
+                    {size(dlProg.done)} / {size(dlProg.total)} · {dlProg.source}
+                  </p>
+                </>
+              )}
+              {dlProg && dlProg.total === 0 && dlProg.source && (
+                <p className="hint" style={{ margin: 0 }}>{tr("连接中：", "Connecting: ")}{dlProg.source}</p>
+              )}
+              {dlResult && (
+                <p style={{ color: dlResult.ok ? "var(--ok, var(--accent))" : "var(--bad)", margin: "6px 0 0" }}>
+                  {dlResult.text}
+                </p>
+              )}
+            </div>
+            <button onClick={downloadEsptool} disabled={dlBusy || busy}>
+              {dlBusy
+                ? tr("下载中…", "Downloading…")
+                : esptoolReady
+                ? tr("重新下载", "Re-download")
+                : tr("下载 esptool", "Download esptool")}
+            </button>
+          </div>
+
+          {/* ——— 固件文件 ——— */}
           <div className="setting">
             <div>
               <b>{tr("固件文件", "Firmware file")}</b>
@@ -99,7 +174,7 @@ export function DeveloperSection() {
                 {path || tr("选 PlatformIO 编译出的 firmware.bin 时，同目录的引导程序和分区表会一起写入；其他 .bin 只写应用段（0x10000）。", "Picking PlatformIO's firmware.bin also writes the bootloader and partition table next to it; any other .bin is written to the app slot (0x10000) only.")}
               </p>
             </div>
-            <button onClick={pick} disabled={busy}>
+            <button onClick={pick} disabled={busy || dlBusy}>
               {tr("选择…", "Choose…")}
             </button>
           </div>
@@ -112,12 +187,12 @@ export function DeveloperSection() {
               ))}
               {plan.port && <div>{tr("串口：", "Port: ")}{plan.port}</div>}
               {plan.problems.map((p) => (
-                <div key={p} style={{ color: "var(--bad)" }}>
-                  {p}
-                </div>
+                <div key={p} style={{ color: "var(--bad)" }}>{p}</div>
               ))}
             </div>
           )}
+
+          {/* ——— 刷写方式 ——— */}
           <div className="setting">
             <div>
               <b>{tr("刷写方式", "Flash mode")}</b>
@@ -131,31 +206,33 @@ export function DeveloperSection() {
               ))}
             </div>
           </div>
+
+          {/* ——— 进度 / 操作 ——— */}
           <div className="setting">
             <div>
-              {prog && (
-                <div style={{ height: 6, borderRadius: 3, background: "var(--line)", overflow: "hidden", margin: "4px 0 6px" }}>
-                  <div style={{ width: `${prog.percent}%`, height: "100%", background: "var(--accent)", transition: "width .2s" }} />
-                </div>
-              )}
+              {prog && <ProgressBar percent={prog.percent} />}
               {log.length > 0 && (
                 <pre className="hint" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0 }}>
                   {log.join("\n")}
                 </pre>
               )}
-              {result && <p style={{ color: result.ok ? "var(--ok, var(--accent))" : "var(--bad)", margin: "6px 0 0" }}>{result.text}</p>}
+              {result && (
+                <p style={{ color: result.ok ? "var(--ok, var(--accent))" : "var(--bad)", margin: "6px 0 0" }}>
+                  {result.text}
+                </p>
+              )}
               {!prog && !result && <p className="hint">{tr("刷写中途不要拔线。", "Don't unplug the cable while flashing.")}</p>}
             </div>
             {confirming ? (
               <div style={{ display: "flex", gap: 8 }}>
                 <button onClick={() => setConfirming(false)}>{tr("取消", "Cancel")}</button>
-                <button className="primary" onClick={start}>
-                  {tr("确认刷写", "Flash now")}
-                </button>
+                <button className="primary" onClick={start}>{tr("确认刷写", "Flash now")}</button>
               </div>
             ) : (
-              <button className="primary" disabled={!ready || busy} onClick={() => setConfirming(true)}>
-                {busy ? tr(`刷写中 ${Math.round(prog?.percent ?? 0)}%`, `Flashing ${Math.round(prog?.percent ?? 0)}%`) : tr("开始刷写", "Start")}
+              <button className="primary" disabled={!ready || busy || dlBusy} onClick={() => setConfirming(true)}>
+                {busy
+                  ? tr(`刷写中 ${Math.round(prog?.percent ?? 0)}%`, `Flashing ${Math.round(prog?.percent ?? 0)}%`)
+                  : tr("开始刷写", "Start")}
               </button>
             )}
           </div>

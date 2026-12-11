@@ -32,6 +32,7 @@
   },
   "bundle": {
     "active": true,
+    "resources": ["bin/boot_app0.bin"],
     "targets": [
       "nsis",
       "dmg",

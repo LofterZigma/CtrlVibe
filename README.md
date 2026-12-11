@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/icon.svg" width="160" alt="CtrlVibe logo" />
+<img src="logo.jpg" width="720" alt="CtrlVibe" />
 
 # CtrlVibe
 
@@ -99,11 +99,6 @@ macOS 上同样的命令生成 `.app` 和 `.dmg`。上架分发要签名公证�
 
 Windows 上也可以直接双击仓库根目录的 `start.bat`：已编译就直接运行，没编译就自动装依赖并构建。
 
-## 键盘固件
-
-固件源码在 `9-Keyboard/9-Keyboard-firmware`（ESP32-S3，PlatformIO/Arduino + LVGL）。日常升级不必手动刷：把编译产物放在本地，用驱动的「开发者选项」页刷入即可。
-
 ## 致谢
 
 - 语音整理提示词摘自 [SpeakMore](https://github.com/zephyr4123/speakmore)（MIT License, Copyright (c) 2026 Zephyr Huang），见 `apps/driver/src-tauri/src/voice/prompts.rs`
-- 预设 AI 图标来自各品牌官方 SVG（[svgl.app](https://svgl.app) 与 Simple Icons 收录版本）

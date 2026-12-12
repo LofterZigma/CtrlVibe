@@ -186,12 +186,42 @@ pub fn parse_key(name: &str) -> Result<Key> {
             }
             let mut chars = n.chars();
             match (chars.next(), chars.next()) {
-                (Some(c), None) => Key::Unicode(c),
+                (Some(c), None) => unicode_key(c),
                 _ => tbail!("认不出按键「{name}」", "Unknown key \"{name}\""),
             }
         }
     };
     Ok(k)
+}
+
+/// 单个字符对应的按键。
+/// macOS：enigo 处理 Key::Unicode 时要反查当前键盘布局（HIToolbox），这组接口必须在主线程调用，
+/// 而输入线程不是主线程，会直接触发断言（SIGTRAP）让整个进程崩溃。
+/// 所以改用 ANSI 物理键码，完全不碰布局接口。
+#[cfg(target_os = "macos")]
+fn unicode_key(c: char) -> Key {
+    let code: Option<u32> = match c {
+        'a' => Some(0x00), 's' => Some(0x01), 'd' => Some(0x02), 'f' => Some(0x03), 'h' => Some(0x04),
+        'g' => Some(0x05), 'z' => Some(0x06), 'x' => Some(0x07), 'c' => Some(0x08), 'v' => Some(0x09),
+        'b' => Some(0x0B), 'q' => Some(0x0C), 'w' => Some(0x0D), 'e' => Some(0x0E), 'r' => Some(0x0F),
+        'y' => Some(0x10), 't' => Some(0x11), '1' => Some(0x12), '2' => Some(0x13), '3' => Some(0x14),
+        '4' => Some(0x15), '6' => Some(0x16), '5' => Some(0x17), '=' => Some(0x18), '9' => Some(0x19),
+        '7' => Some(0x1A), '-' => Some(0x1B), '8' => Some(0x1C), '0' => Some(0x1D), ']' => Some(0x1E),
+        'o' => Some(0x1F), 'u' => Some(0x20), '[' => Some(0x21), 'i' => Some(0x22), 'p' => Some(0x23),
+        'l' => Some(0x25), 'j' => Some(0x26), '\'' => Some(0x27), 'k' => Some(0x28), ';' => Some(0x29),
+        '\\' => Some(0x2A), ',' => Some(0x2B), '/' => Some(0x2C), 'n' => Some(0x2D), 'm' => Some(0x2E),
+        '.' => Some(0x2F), '`' => Some(0x32),
+        _ => None,
+    };
+    match code {
+        Some(k) => Key::Other(k),
+        None => Key::Unicode(c),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unicode_key(c: char) -> Key {
+    Key::Unicode(c)
 }
 
 fn f_key(n: u8) -> Result<Key> {
@@ -392,8 +422,16 @@ mod tests {
     fn key_names() {
         assert!(matches!(parse_key("Enter").unwrap(), Key::Return));
         assert!(matches!(parse_key("f12").unwrap(), Key::F12));
-        assert!(matches!(parse_key("p").unwrap(), Key::Unicode('p')));
-        assert!(matches!(parse_key("`").unwrap(), Key::Unicode('`')));
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(matches!(parse_key("p").unwrap(), Key::Unicode('p')));
+            assert!(matches!(parse_key("`").unwrap(), Key::Unicode('`')));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(matches!(parse_key("v").unwrap(), Key::Other(0x09)));
+            assert!(matches!(parse_key("`").unwrap(), Key::Other(0x32)));
+        }
         assert!(parse_key("hello").is_err());
     }
 

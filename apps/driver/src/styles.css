@@ -114,6 +114,8 @@ h3 { font-size: 12px; color: var(--muted); margin: 16px 0 6px; font-weight: 600;
 /* —— 整体布局 —— */
 .shell { display: grid; grid-template-rows: 40px 40px 1fr 28px; height: 100vh; }
 .topbar { display: flex; align-items: center; gap: 14px; padding: 0 0 0 14px; user-select: none; background: var(--bg); }
+.topbar.mac { padding: 0 14px 0 82px; } /* 左侧留给系统红绿灯按钮（标题栏为 Overlay 样式） */
+.topbar.mac .brand { margin-right: 4px; }
 .status-strip { display: flex; align-items: center; gap: 2px; padding: 3px 4px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 80%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent); }
 .status-strip .pill { padding: 3px 11px; border-radius: 999px; }
 .status-strip .pill + .pill { border-left: 0; padding-left: 11px; }

@@ -1,0 +1,21 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "CtrlVibe",
+        "width": 1320,
+        "height": 840,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "visible": false,
+        "center": true,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "shadow": true,
+        "transparent": false
+      }
+    ]
+  }
+}

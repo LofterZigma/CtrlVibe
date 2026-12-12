@@ -125,7 +125,8 @@ function LinkPill() {
 }
 
 export function TopBar({ openModal, onQuit }: { openModal: (m: ModalName) => void; onQuit: () => void }) {
-  const { view, permOk, clearPreview, toast } = useApp();
+  const { view, permOk, clearPreview, toast, platform } = useApp();
+  const mac = platform === "macos";
   const [menu, setMenu] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -148,7 +149,7 @@ export function TopBar({ openModal, onQuit }: { openModal: (m: ModalName) => voi
   );
 
   return (
-    <header className="topbar" data-tauri-drag-region>
+    <header className={`topbar${mac ? " mac" : ""}`} data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
         <img src={logo} alt="" className="logo" draggable={false} />
         <b data-tauri-drag-region>CtrlVibe</b>
@@ -189,7 +190,7 @@ export function TopBar({ openModal, onQuit }: { openModal: (m: ModalName) => voi
           </div>
         )}
       </div>
-      <WindowControls />
+      {!mac && <WindowControls />}
     </header>
   );
 }

@@ -139,6 +139,8 @@ pub struct Core {
     pub flashing: AtomicBool,
     /// 宠物推送正在进行：ticker 里的重入检查，防止并发推送互相覆盖
     pet_pushing: AtomicBool,
+    /// 录音中：键盘上报的音频块交给它
+    mic: Mutex<Option<Arc<crate::voice::recorder::Sink>>>,
     /// 推送失败过的 (连接, 宠物)：不再自动重试，避免失败循环刷提示；
     /// 换宠物或重连后重新尝试
     pet_failed: Mutex<Option<(u64, String)>>,
@@ -229,6 +231,7 @@ impl Core {
             conn_ids: AtomicU64::new(1),
             flashing: AtomicBool::new(false),
             pet_pushing: AtomicBool::new(false),
+            mic: Mutex::new(None),
             pet_failed: Mutex::new(None),
             pet_sent: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
@@ -264,6 +267,43 @@ impl Core {
                 self.pending.lock().unwrap().remove(&seq);
                 Err(tr("键盘没有应答", "Keyboard did not respond").into())
             }
+        }
+    }
+
+    // ———————————————————— 键盘麦克风 ————————————————————
+
+    /// 打开键盘麦克风，返回接收音频的缓冲
+    pub fn mic_begin(&self) -> Result<Arc<crate::voice::recorder::Sink>, String> {
+        let sink = Arc::new(crate::voice::recorder::Sink::default());
+        *self.mic.lock().unwrap() = Some(sink.clone());
+        if !self.send(&HostMsg::Mic { on: true }) {
+            *self.mic.lock().unwrap() = None;
+            return Err(tr("键盘未连接，无法录音", "Keyboard not connected; cannot record").into());
+        }
+        Ok(sink)
+    }
+
+    /// 让键盘停止采集（缓冲里剩下的还会发过来）
+    pub fn mic_end(&self) {
+        self.send(&HostMsg::Mic { on: false });
+    }
+
+    /// 不再接收音频
+    pub fn mic_release(&self) {
+        *self.mic.lock().unwrap() = None;
+    }
+
+    /// 出错时收尾：关掉键盘麦克风并丢弃缓冲
+    pub fn mic_abort(&self) {
+        self.mic_end();
+        self.mic_release();
+    }
+
+    /// 键盘上报的一块音频
+    pub fn on_audio(&self, pcm: &[u8]) {
+        let sink = self.mic.lock().unwrap().clone();
+        if let Some(s) = sink {
+            s.push(pcm);
         }
     }
 
@@ -783,7 +823,11 @@ impl Core {
                     return;
                 }
                 let mode = st.active_mode().cloned();
-                let chords = mode.as_ref().map(|m| m.chords.clone()).unwrap_or_default();
+                // 组合键是纯 PC 本地功能，不需要同步到键盘，从 draft 读取
+                let chords = st.draft.mode(&st.runtime.active_mode)
+                    .or(st.draft.modes.first())
+                    .map(|m| m.chords.clone())
+                    .unwrap_or_default();
                 if !chords.iter().any(|c| c.keys.contains(&id)) {
                     let a = mode.and_then(|m| m.keys.get(id as usize).map(|k| k.action.clone()));
                     match a {

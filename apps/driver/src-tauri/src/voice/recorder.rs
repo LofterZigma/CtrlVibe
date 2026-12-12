@@ -1,120 +1,78 @@
-//! 麦克风录音。cpal 的音频流不能跨线程移动，所以每次录音开一个线程持有它，停止时把采样交回来。
+//! 录音：音频来自键盘上的 INMP441 麦克风，不使用电脑的麦克风。
+//!
+//! 流程：电脑发 `Mic{on:true}`，键盘开始通过 CKP 音频帧（命令码 0x0A）持续上报
+//! 16 kHz、16 位、单声道的 PCM；读取线程把这些采样交给 [`Sink`]，停止时发 `Mic{on:false}`
+//! 并等键盘把缓冲里剩下的发完。
 
 use anyhow::Result;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, StreamConfig};
-use std::sync::{mpsc, Arc, Mutex};
-use std::thread;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-pub const TARGET_RATE: u32 = 16_000;
+pub const TARGET_RATE: u32 = ckp::frame::AUDIO_RATE;
+
+/// 收键盘音频帧的缓冲。读取线程调 push，录音结束时取走
+#[derive(Default)]
+pub struct Sink {
+    pcm: Mutex<Vec<i16>>,
+    chunks: AtomicU32,
+}
+
+impl Sink {
+    /// 一个音频帧的负载：16 位小端采样
+    pub fn push(&self, bytes: &[u8]) {
+        let mut pcm = self.pcm.lock().unwrap();
+        // 最多存 5 分钟，防止键盘异常一直发
+        if pcm.len() >= TARGET_RATE as usize * 300 {
+            return;
+        }
+        pcm.extend(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
+        self.chunks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn received(&self) -> u32 {
+        self.chunks.load(Ordering::Relaxed)
+    }
+}
 
 pub struct Recording {
-    stop: mpsc::Sender<()>,
-    done: mpsc::Receiver<Result<Vec<f32>>>,
+    sink: Arc<Sink>,
 }
 
 impl Recording {
-    /// 开始录音。打不开麦克风时直接报错
-    pub fn start() -> Result<Self> {
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
-        let (done_tx, done_rx) = mpsc::channel::<Result<Vec<f32>>>();
-        thread::Builder::new().name("ctrlvibe-mic".into()).spawn(move || {
-            let samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(TARGET_RATE as usize * 30)));
-            let (stream, rate, channels) = match open(samples.clone()) {
-                Ok(v) => v,
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                    return;
-                }
-            };
-            if let Err(e) = stream.play() {
-                let _ = ready_tx.send(Err(tanyhow!("麦克风无法开始录音：{e}", "Microphone cannot start recording: {e}")));
-                return;
+    /// 开始录音：打开键盘麦克风。键盘没连接时直接报错
+    pub fn start(core: &crate::engine::Core) -> Result<Self> {
+        let sink = core.mic_begin().map_err(|e| anyhow::anyhow!(e))?;
+        Ok(Recording { sink })
+    }
+
+    /// 已经收到的音频帧数，用来判断键盘有没有在送音频
+    pub fn received(&self) -> u32 {
+        self.sink.received()
+    }
+
+    /// 停止录音，返回 16 kHz 单声道采样。会阻塞最多约 1 秒等键盘发完缓冲，要在阻塞线程里调
+    pub fn finish(self, core: &crate::engine::Core) -> Result<Vec<f32>> {
+        core.mic_end();
+        // 缓冲里剩下的还在路上：连续 100 ms 没有新帧就算发完，最多等 1 秒
+        let t0 = Instant::now();
+        loop {
+            let n = self.sink.received();
+            std::thread::sleep(Duration::from_millis(100));
+            if self.sink.received() == n || t0.elapsed() > Duration::from_secs(1) {
+                break;
             }
-            let _ = ready_tx.send(Ok(()));
-            let _ = stop_rx.recv();
-            drop(stream);
-            let raw = std::mem::take(&mut *samples.lock().unwrap());
-            let _ = done_tx.send(Ok(to_mono_16k(&raw, channels, rate)));
-        })?;
-        ready_rx.recv().map_err(|_| tanyhow!("录音线程意外退出", "Recording thread exited unexpectedly"))??;
-        Ok(Recording { stop: stop_tx, done: done_rx })
-    }
-
-    /// 停止录音，返回 16kHz 单声道采样
-    pub fn finish(self) -> Result<Vec<f32>> {
-        let _ = self.stop.send(());
-        self.done.recv().map_err(|_| tanyhow!("录音线程意外退出", "Recording thread exited unexpectedly"))?
-    }
-}
-
-fn open(samples: Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32, u16)> {
-    let host = cpal::default_host();
-    let device = host.default_input_device().ok_or_else(|| tanyhow!("没有找到麦克风", "No microphone found"))?;
-    let supported = device.default_input_config().map_err(|e| tanyhow!("读不到麦克风参数：{e}", "Cannot read microphone settings: {e}"))?;
-    let format = supported.sample_format();
-    let config: StreamConfig = supported.config();
-    let rate = config.sample_rate;
-    let channels = config.channels;
-    let err = |e| log::warn!("录音出错：{e}");
-    let stream = match format {
-        SampleFormat::F32 => {
-            let s = samples.clone();
-            device.build_input_stream::<f32, _, _>(config, move |data, _| s.lock().unwrap().extend_from_slice(data), err, None)
         }
-        SampleFormat::I16 => {
-            let s = samples.clone();
-            device.build_input_stream::<i16, _, _>(
-                config,
-                move |data, _| s.lock().unwrap().extend(data.iter().map(|v| *v as f32 / 32768.0)),
-                err,
-                None,
-            )
+        core.mic_release();
+        if self.sink.received() == 0 {
+            return Err(tanyhow!(
+                "键盘没有送来音频（固件需要更新到支持麦克风的版本）",
+                "The keyboard sent no audio (the firmware must be updated to a version with microphone support)"
+            ));
         }
-        SampleFormat::U16 => {
-            let s = samples.clone();
-            device.build_input_stream::<u16, _, _>(
-                config,
-                move |data, _| s.lock().unwrap().extend(data.iter().map(|v| (*v as f32 - 32768.0) / 32768.0)),
-                err,
-                None,
-            )
-        }
-        SampleFormat::I32 => {
-            let s = samples.clone();
-            device.build_input_stream::<i32, _, _>(
-                config,
-                move |data, _| s.lock().unwrap().extend(data.iter().map(|v| *v as f32 / 2147483648.0)),
-                err,
-                None,
-            )
-        }
-        other => return Err(tanyhow!("不支持的麦克风采样格式：{other:?}", "Unsupported microphone sample format: {other:?}")),
+        let pcm = std::mem::take(&mut *self.sink.pcm.lock().unwrap());
+        Ok(pcm.iter().map(|s| *s as f32 / 32768.0).collect())
     }
-    .map_err(|e| tanyhow!("打不开麦克风：{e}", "Cannot open the microphone: {e}"))?;
-    Ok((stream, rate, channels))
-}
-
-/// 混成单声道并线性重采样到 16kHz。语音识别用这个精度足够
-pub fn to_mono_16k(raw: &[f32], channels: u16, rate: u32) -> Vec<f32> {
-    let ch = channels.max(1) as usize;
-    let mono: Vec<f32> = raw.chunks(ch).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
-    if rate == TARGET_RATE || mono.is_empty() {
-        return mono;
-    }
-    let ratio = rate as f64 / TARGET_RATE as f64;
-    let out_len = (mono.len() as f64 / ratio).floor() as usize;
-    (0..out_len)
-        .map(|i| {
-            let pos = i as f64 * ratio;
-            let idx = pos as usize;
-            let frac = (pos - idx as f64) as f32;
-            let a = mono[idx];
-            let b = *mono.get(idx + 1).unwrap_or(&a);
-            a + (b - a) * frac
-        })
-        .collect()
 }
 
 pub fn encode_wav(samples: &[f32]) -> Vec<u8> {
@@ -140,13 +98,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resample_and_wav() {
-        let raw: Vec<f32> = (0..48_000 * 2).map(|i| ((i / 2) as f32 / 100.0).sin() * 0.5).collect();
-        let out = to_mono_16k(&raw, 2, 48_000);
-        assert_eq!(out.len(), 16_000);
-        let wav = encode_wav(&out);
+    fn sink_and_wav() {
+        let sink = Sink::default();
+        let bytes: Vec<u8> = (0..30i16).flat_map(|i| (i * 1000).to_le_bytes()).collect();
+        sink.push(&bytes);
+        sink.push(&bytes);
+        assert_eq!(sink.received(), 2);
+        let pcm = sink.pcm.lock().unwrap().clone();
+        assert_eq!(pcm.len(), 60);
+        assert_eq!(pcm[29], 29_000);
+        let f: Vec<f32> = pcm.iter().map(|s| *s as f32 / 32768.0).collect();
+        let wav = encode_wav(&f);
         assert_eq!(&wav[0..4], b"RIFF");
-        assert_eq!(wav.len(), 44 + 16_000 * 2);
-        assert!(peak(&out) > 0.4);
+        assert_eq!(wav.len(), 44 + 60 * 2);
+        assert!(peak(&f) > 0.8);
     }
 }

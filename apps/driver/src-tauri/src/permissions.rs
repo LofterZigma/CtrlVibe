@@ -1,6 +1,7 @@
 //! 系统权限的实时状态，以及跳转到对应的系统设置页。
 //!
-//! Windows 上除麦克风外一般无需授权；macOS 需要辅助功能（模拟按键、粘贴）和输入监控两项授权。
+//! Windows 上一般无需授权；macOS 需要辅助功能（模拟按键、粘贴）和输入监控两项授权。
+//! 录音用键盘自带的麦克风，不需要电脑的麦克风和语音识别权限。
 
 use serde::{Deserialize, Serialize};
 use crate::i18n::tr;
@@ -11,12 +12,11 @@ pub enum PermId {
     Bluetooth,
     InputMonitoring,
     Accessibility,
-    Microphone,
-    SpeechRecognition,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum PermStatus {
     Granted,
     Denied,
@@ -45,16 +45,13 @@ pub struct Permission {
     pub can_open: bool,
 }
 
-pub const ALL: [PermId; 5] =
-    [PermId::Bluetooth, PermId::InputMonitoring, PermId::Accessibility, PermId::Microphone, PermId::SpeechRecognition];
+pub const ALL: [PermId; 3] = [PermId::Bluetooth, PermId::InputMonitoring, PermId::Accessibility];
 
 fn meta(id: PermId) -> (&'static str, &'static str) {
     match id {
         PermId::Bluetooth => (tr("蓝牙", "Bluetooth"), tr("蓝牙连接键盘", "connecting the keyboard over Bluetooth")),
         PermId::InputMonitoring => (tr("输入监控", "Input Monitoring"), tr("输入法整理快捷键", "the IME polish shortcut")),
         PermId::Accessibility => (tr("辅助功能", "Accessibility"), tr("按键映射、文字写入", "key mapping and typing")),
-        PermId::Microphone => (tr("麦克风", "Microphone"), tr("内部语音转化（录音）", "built-in speech (recording)")),
-        PermId::SpeechRecognition => (tr("语音识别", "Speech Recognition"), tr("内部语音转化", "built-in speech")),
     }
 }
 
@@ -81,43 +78,14 @@ pub fn open_settings(id: PermId) -> anyhow::Result<()> {
 #[cfg(windows)]
 mod platform {
     use super::{PermId, PermStatus};
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use winreg::RegKey;
 
-    const MIC: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
-
-    fn value(root: winreg::HKEY, path: &str) -> Option<String> {
-        RegKey::predef(root).open_subkey(path).ok()?.get_value::<String, _>("Value").ok()
-    }
-
-    fn microphone() -> PermStatus {
-        // 「允许访问麦克风」总开关（本机、当前用户）和「允许桌面应用访问麦克风」
-        let checks = [
-            value(HKEY_LOCAL_MACHINE, MIC),
-            value(HKEY_CURRENT_USER, MIC),
-            value(HKEY_CURRENT_USER, &format!(r"{MIC}\NonPackaged")),
-        ];
-        if checks.iter().flatten().any(|v| v.eq_ignore_ascii_case("Deny")) {
-            PermStatus::Denied
-        } else if checks.iter().all(Option::is_none) {
-            PermStatus::Unknown
-        } else {
-            PermStatus::Granted
-        }
-    }
-
-    pub fn status(id: PermId) -> PermStatus {
-        match id {
-            PermId::Microphone => microphone(),
-            _ => PermStatus::NotRequired,
-        }
+    pub fn status(_: PermId) -> PermStatus {
+        PermStatus::NotRequired
     }
 
     pub fn settings_url(id: PermId) -> Option<&'static str> {
         match id {
             PermId::Bluetooth => Some("ms-settings:bluetooth"),
-            PermId::Microphone => Some("ms-settings:privacy-microphone"),
-            PermId::SpeechRecognition => Some("ms-settings:privacy-speech"),
             _ => None,
         }
     }
@@ -146,10 +114,6 @@ mod platform {
     extern "C" {
         fn IOHIDCheckAccess(request: u32) -> u32;
     }
-    #[link(name = "AVFoundation", kind = "framework")]
-    extern "C" {}
-    #[link(name = "Speech", kind = "framework")]
-    extern "C" {}
     #[link(name = "CoreBluetooth", kind = "framework")]
     extern "C" {}
     #[link(name = "Foundation", kind = "framework")]
@@ -173,20 +137,7 @@ mod platform {
         Some(f(c, sel(s)))
     }
 
-    unsafe fn mic() -> Option<isize> {
-        let ns = class("NSString");
-        let make: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id = std::mem::transmute(objc_msgSend as *const ());
-        let soun = CString::new("soun").unwrap(); // AVMediaTypeAudio
-        let media = make(ns, sel("stringWithUTF8String:"), soun.as_ptr());
-        let dev = class("AVCaptureDevice");
-        if dev.is_null() {
-            return None;
-        }
-        let f: unsafe extern "C" fn(Id, Sel, Id) -> isize = std::mem::transmute(objc_msgSend as *const ());
-        Some(f(dev, sel("authorizationStatusForMediaType:"), media))
-    }
-
-    /// AVAuthorizationStatus / SFSpeechRecognizerAuthorizationStatus / CBManagerAuthorization
+    /// CBManagerAuthorization
     fn map(v: Option<isize>, granted: isize, denied: &[isize]) -> PermStatus {
         match v {
             None => PermStatus::Unknown,
@@ -213,8 +164,6 @@ mod platform {
                     1 => PermStatus::Denied,
                     _ => PermStatus::NotDetermined,
                 },
-                PermId::Microphone => map(mic(), 3, &[1, 2]),
-                PermId::SpeechRecognition => map(class_int("SFSpeechRecognizer", "authorizationStatus"), 3, &[1, 2]),
                 PermId::Bluetooth => map(class_int("CBManager", "authorization"), 3, &[1, 2]),
             }
         }
@@ -225,8 +174,6 @@ mod platform {
             PermId::Bluetooth => "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth",
             PermId::InputMonitoring => "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
             PermId::Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-            PermId::Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-            PermId::SpeechRecognition => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
         })
     }
 }

@@ -106,6 +106,9 @@ pub enum HostMsg {
     /// slot 是全局帧号（0 起，按 9 行顺序排），frames 是这次一共要发几帧；
     /// total 为 1 的那一帧表示这批传输的第一帧，键盘收到后会清空旧帧。
     Pet { seq: u32, slot: u16, frames: u16, w: u8, h: u8, data: String },
+    /// 打开/关闭键盘上的麦克风。打开后键盘持续上报音频块（命令码 0x0A，二进制，不走 JSON），
+    /// 关闭后把缓冲里剩下的发完为止。键盘不回 ack。
+    Mic { on: bool },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

@@ -287,7 +287,7 @@ export function Inspector() {
     <div className="inspector">
       <section>
         <h3>{tr("权限", "Permissions")}</h3>
-        {platform === "windows" && <p className="hint">{tr("Windows 一般无需授权；麦克风在系统隐私设置里关掉时会显示未授权。", "Windows usually needs no permissions; the microphone shows as not allowed if it is turned off in privacy settings.")}</p>}
+        {platform === "windows" && <p className="hint">{tr("Windows 一般无需授权。录音用键盘自带的麦克风，不占用电脑的麦克风权限。", "Windows usually needs no permissions. Recording uses the keyboard's own microphone, so no computer microphone access is needed.")}</p>}
         <ul className="perms">
           {perms.map((p) => (
             <li key={p.id}>

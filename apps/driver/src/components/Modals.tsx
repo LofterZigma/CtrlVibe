@@ -223,6 +223,11 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
   const [dlPct, setDlPct] = useState(0);
   const [dlSource, setDlSource] = useState("");
   const [dlMsg, setDlMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [have, setHave] = useState<Record<string, boolean>>({});
+  const refreshModels = () => api.whisperModels().then((l) => setHave(Object.fromEntries(l.map((m) => [m.name, m.installed])))).catch(() => {});
+  useEffect(() => {
+    refreshModels();
+  }, []);
   const unlistenRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -245,7 +250,6 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
   if (!s) return null;
   const v = s.voice;
   const setV = (patch: Partial<Settings["voice"]>) => setS({ ...s, voice: { ...v, ...patch } });
-  const internalOk = permOk("microphone") && permOk("speechRecognition");
 
   const startDownload = async () => {
     setDlBusy(true);
@@ -256,6 +260,7 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
       const path = await api.whisperModelDownload(dlModel);
       setV({ offline: { ...v.offline, modelPath: path } });
       setDlMsg({ ok: true, text: tr(`已下载到 ${path}`, `Saved to ${path}`) });
+      refreshModels();
     } catch (e) {
       setDlMsg({ ok: false, text: errText(e) });
     } finally {
@@ -264,7 +269,18 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const pick = async (field: "exePath" | "modelPath") => {
+  const removeModel = async () => {
+    try {
+      await api.whisperModelDelete(dlModel);
+      setDlMsg({ ok: true, text: tr("已删除", "Deleted") });
+      if (v.offline.modelPath.replace(/\\/g, "/").endsWith(`/${dlModel}.bin`)) setV({ offline: { ...v.offline, modelPath: "" } });
+    } catch (e) {
+      setDlMsg({ ok: false, text: errText(e) });
+    }
+    refreshModels();
+  };
+
+  const pick = async (field: "modelPath") => {
     const p = await open({ multiple: false, directory: false });
     if (typeof p === "string") setV({ offline: { ...v.offline, [field]: p } });
   };
@@ -295,8 +311,7 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
           <p className="hint">{tr("格式如 CommandOrControl+Alt+J、Ctrl+Shift+Space。CommandOrControl 在 Windows 上是 Ctrl，macOS 上是 ⌘。", "Format: CommandOrControl+Alt+J, Ctrl+Shift+Space. CommandOrControl is Ctrl on Windows and ⌘ on macOS.")}</p>
         </div>
       ) : (
-        <fieldset className="group" disabled={!internalOk}>
-          {!internalOk && <div className="banner bad">{!permOk("microphone") ? permWhy("microphone") : permWhy("speechRecognition")}{tr("：内部语音转化暂不可用。", ": built-in speech is unavailable.")}</div>}
+        <fieldset className="group">
           <p className="hint">{tr("基于开源项目 SpeakMore 实现（github.com/zephyr4123/speakmore）。由本软件直接录音并转成文字，填入你自己的模型密钥即可使用。", "Based on the open-source SpeakMore project (github.com/zephyr4123/speakmore). CtrlVibe records and transcribes directly; add your own model key to use it.")}</p>
           <div className="seg">
             <button className={v.method === "native" ? "on" : ""} onClick={() => setV({ method: "native" })}>
@@ -376,15 +391,10 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
           )}
           {v.method === "offline" && (
             <>
-              <p className="hint">{tr("用本机的 whisper.cpp 转写，录音不离开电脑。需要自己下载 whisper-cli 程序和 ggml 模型文件。开着云整理时，转写结果会再交给云整理。", "Transcribes with local whisper.cpp; audio never leaves the computer. Download whisper-cli and a ggml model yourself. With cloud polish on, the transcript is polished afterwards.")}</p>
-              <div className="row">
-                <span className="label">{tr("程序", "Program")}</span>
-                <input className="grow" value={v.offline.exePath} placeholder={tr("whisper-cli 的路径", "Path to whisper-cli")} onChange={(e) => setV({ offline: { ...v.offline, exePath: e.target.value } })} />
-                <button onClick={() => pick("exePath")}>{tr("浏览…", "Browse…")}</button>
-              </div>
+              <p className="hint">{tr("用本机的 whisper.cpp 转写，录音不离开电脑。软件已内置转写引擎，只需要下载一个模型文件，下载完就能用。开着云整理时，转写结果会再交给云整理。", "Transcribes with the built-in whisper.cpp engine; audio never leaves the computer. Just download a model file and it is ready to use. With cloud polish on, the transcript is polished afterwards.")}</p>
               <div className="row">
                 <span className="label">{tr("模型", "Model")}</span>
-                <input className="grow" value={v.offline.modelPath} placeholder="ggml-*.bin" onChange={(e) => setV({ offline: { ...v.offline, modelPath: e.target.value } })} />
+                <input className="grow" value={v.offline.modelPath} placeholder={tr("留空则自动使用下载好的模型", "Empty = use the downloaded model")} onChange={(e) => setV({ offline: { ...v.offline, modelPath: e.target.value } })} />
                 <button onClick={() => pick("modelPath")}>{tr("浏览…", "Browse…")}</button>
               </div>
               <div className="row">
@@ -397,9 +407,16 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
                   <option value="ggml-tiny">{tr("tiny（75 MB，速度快）", "tiny (75 MB, fast)")}</option>
                   <option value="ggml-base">{tr("base（142 MB，中文更准）", "base (142 MB, better Chinese)")}</option>
                 </Select>
-                <button onClick={startDownload} disabled={dlBusy}>
-                  {dlBusy ? tr(`${dlPct}%${dlSource ? ` · ${dlSource}` : ""}`, `${dlPct}%${dlSource ? ` · ${dlSource}` : ""}`) : tr("下载", "Download")}
-                </button>
+                {have[dlModel] && !dlBusy ? (
+                  <>
+                    <span className="ok">{tr("已下载 ✓", "Downloaded ✓")}</span>
+                    <button onClick={removeModel}>{tr("删除", "Delete")}</button>
+                  </>
+                ) : (
+                  <button onClick={startDownload} disabled={dlBusy}>
+                    {dlBusy ? tr(`${dlPct}%${dlSource ? ` · ${dlSource}` : ""}`, `${dlPct}%${dlSource ? ` · ${dlSource}` : ""}`) : tr("下载", "Download")}
+                  </button>
+                )}
               </div>
               {dlBusy && dlPct > 0 && (
                 <progress value={dlPct} max={100} style={{ width: "100%", margin: "2px 0 4px" }} />

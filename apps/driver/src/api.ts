@@ -151,7 +151,7 @@ export interface View {
   deviceRevOk: boolean;
 }
 
-export type PermId = "bluetooth" | "inputMonitoring" | "accessibility" | "microphone" | "speechRecognition";
+export type PermId = "bluetooth" | "inputMonitoring" | "accessibility";
 export type PermStatus = "granted" | "denied" | "notDetermined" | "notRequired" | "unknown";
 export interface Permission {
   id: PermId;
@@ -279,6 +279,9 @@ export const api = {
   esptoolDelete: () => invoke<void>("esptool_delete"),
   /** 一键下载 whisper ggml 模型（ggml-tiny / ggml-base），返回保存的绝对路径 */
   whisperModelDownload: (model: "ggml-tiny" | "ggml-base") => invoke<string>("whisper_model_download", { model }),
+  /** 各模型是否已完整下载 */
+  whisperModels: () => invoke<{ name: string; installed: boolean; path: string }[]>("whisper_models"),
+  whisperModelDelete: (model: "ggml-tiny" | "ggml-base") => invoke<void>("whisper_model_delete", { model }),
 };
 
 /** whisper 模型下载进度事件 */

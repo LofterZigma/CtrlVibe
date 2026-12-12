@@ -246,6 +246,11 @@ where
                     break;
                 }
                 last_rx.store(born.elapsed().as_millis() as u64, Ordering::Relaxed);
+                // 键盘麦克风的音频块是二进制，不走 JSON
+                if let Some(pcm) = frame::audio_payload(&buf) {
+                    core.on_audio(pcm);
+                    continue;
+                }
                 if let Some(msg) = frame::decode_device(&mut asm, &buf) {
                     core.on_device(link, msg);
                 }

@@ -25,3 +25,7 @@ opt-level = 2
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# whisper-rs-sys 在 windows-gnu 目标上会给 gcc 传 MSVC 的 /utf-8 参数导致编译失败，这里用打过补丁的副本
+[patch.crates-io]
+whisper-rs-sys = { path = "vendor/whisper-rs-sys" }

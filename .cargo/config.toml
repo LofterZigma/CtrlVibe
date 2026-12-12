@@ -1,0 +1,17 @@
+# whisper.cpp（本机转写）随软件一起编译。
+# 不能用 -march=native：那样编出来的程序只能在编译它的那种 CPU 上跑，换一台电脑就会非法指令崩溃。
+# x86 固定为 2013 年以后的主流指令集（AVX2/FMA/F16C）；ARM（Apple Silicon）不受这些开关影响。
+[env]
+GGML_NATIVE = "OFF"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+# 用 vendor 里预生成的绑定（Windows 一份、其他系统一份），编译机器不需要装 libclang
+WHISPER_DONT_GENERATE_BINDINGS = "1"
+
+# windows-gnu：libstdc++/libgcc 用到的线程清理函数 __mingwthr_key_dtor 在 mingw CRT 里，
+# 默认链接顺序里 CRT 排在前面解析不到，补一次放到最后。（MSVC 和 macOS 不受影响）
+[target.x86_64-pc-windows-gnu]
+# 同时把 C++ 运行库静态链进程序：动态链接会在运行时去 PATH 里找 libstdc++-6.dll，
+# 用户电脑上没有这个文件，或者碰到别的 mingw 带的不兼容版本，都会一加载模型就崩溃。
+rustflags = ["-C", "link-arg=-lmingw32", "-C", "link-arg=-static-libstdc++", "-C", "link-arg=-static-libgcc"]

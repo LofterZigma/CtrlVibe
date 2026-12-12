@@ -128,7 +128,7 @@ function VoiceSummary() {
             : []),
           ...(v.method !== "offline"
             ? ([[tr("转写服务", "Transcription"), `${v.asr.model} · ${voice?.keys.asr ? tr("已填密钥", "key saved") : tr("未填密钥", "no key")}`]] as [string, string][])
-            : ([[tr("本机程序", "Program"), v.offline.exePath || tr("未设置", "Not set")], [tr("模型文件", "Model file"), v.offline.modelPath || tr("未设置", "Not set")]] as [string, string][])),
+            : ([[tr("转写引擎", "Engine"), tr("内置 whisper.cpp", "Built-in whisper.cpp")], [tr("模型文件", "Model file"), v.offline.modelPath || tr("自动（下载好的模型）", "Auto (downloaded model)")]] as [string, string][])),
           [tr("按住判定", "Hold threshold"), `${v.holdMs} ms`],
           [tr("最长录音", "Max recording"), `${v.maxSecs} s`],
         ];

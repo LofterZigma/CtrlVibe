@@ -12,6 +12,7 @@
 pub mod llm;
 pub mod prompts;
 pub mod recorder;
+pub mod whisper;
 
 use crate::config::{NativeProvider, VoiceMethod, VoiceRoute, VoiceSource};
 use crate::engine::Core;
@@ -68,17 +69,6 @@ impl Voice {
     }
 }
 
-/// 内部语音转化能不能用，不能用时说明原因
-pub fn internal_blocker() -> Option<String> {
-    if !permissions::check(PermId::Microphone).usable() {
-        return Some(tr("没有麦克风权限", "No microphone access").into());
-    }
-    if !permissions::check(PermId::SpeechRecognition).usable() {
-        return Some(tr("没有语音识别权限", "No speech recognition access").into());
-    }
-    None
-}
-
 fn show(core: &Core, status: TaskStatus, msg: impl Into<String>, secs: u64) {
     core.st.lock().unwrap().voice.set_status(status, msg.into(), secs);
     core.refresh();
@@ -86,6 +76,7 @@ fn show(core: &Core, status: TaskStatus, msg: impl Into<String>, secs: u64) {
 
 fn fail(core: &Core, msg: impl Into<String>) {
     let msg = msg.into();
+    core.mic_abort();
     {
         let mut st = core.st.lock().unwrap();
         st.voice.phase = Phase::Idle;
@@ -135,22 +126,39 @@ pub fn on_record(core: Arc<Core>, down: bool) {
 }
 
 fn start(core: &Arc<Core>) {
-    if let Some(why) = internal_blocker() {
-        fail(core, t!("{why}，无法录音", "{why}; cannot record"));
-        return;
-    }
-    match Recording::start() {
+    match Recording::start(core) {
         Ok(rec) => {
+            let t0 = Instant::now();
             {
                 let mut st = core.st.lock().unwrap();
                 st.voice.phase = Phase::Recording;
                 st.voice.rec = Some(rec);
-                st.voice.started = Some(Instant::now());
-                st.voice.down_at = Some(Instant::now());
+                st.voice.started = Some(t0);
+                st.voice.down_at = Some(t0);
                 st.voice.ignore_up = false;
                 st.voice.set_status(TaskStatus::Idle, tr("松开或再按一下结束", "Release or press again to stop").into(), 0);
             }
             core.refresh();
+            // 2 秒内一个音频帧都没收到：多半是固件太旧，没有麦克风功能
+            let me = core.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let silent = {
+                    let st = me.st.lock().unwrap();
+                    st.voice.phase == Phase::Recording
+                        && st.voice.started == Some(t0)
+                        && st.voice.rec.as_ref().is_some_and(|r| r.received() == 0)
+                };
+                if silent {
+                    fail(
+                        &me,
+                        tr(
+                            "键盘没有送来音频，请把键盘固件更新到支持麦克风的版本",
+                            "The keyboard sent no audio; update its firmware to a version with microphone support",
+                        ),
+                    );
+                }
+            });
         }
         Err(e) => fail(core, format!("{e}")),
     }
@@ -184,7 +192,8 @@ fn stop(core: Arc<Core>) {
         return;
     };
     tauri::async_runtime::spawn(async move {
-        let samples = match tokio::task::spawn_blocking(move || rec.finish()).await {
+        let c = core.clone();
+        let samples = match tokio::task::spawn_blocking(move || rec.finish(&c)).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => return fail(&core, format!("{e}")),
             Err(e) => return fail(&core, t!("录音线程出错：{e}", "Recording thread error: {e}")),
@@ -225,7 +234,7 @@ fn need_key(slot: Slot, what: &str) -> Result<String> {
     secrets::get(slot).ok_or_else(|| tanyhow!("还没有填写{what}的密钥", "No API key set for {what}"))
 }
 
-async fn recognize(core: &Core, wav: Vec<u8>) -> Result<Outcome> {
+async fn recognize(core: &Core, wav: Vec<u8>, samples: Vec<f32>) -> Result<Outcome> {
     let v = core.st.lock().unwrap().settings.voice.clone();
     match v.method {
         VoiceMethod::Native => {
@@ -252,7 +261,8 @@ async fn recognize(core: &Core, wav: Vec<u8>) -> Result<Outcome> {
         }
         VoiceMethod::Offline => {
             show(core, TaskStatus::Processing, tr("本机转写中…", "Transcribing on device…"), 0);
-            let raw = llm::offline_whisper(&v.offline.exe_path, &v.offline.model_path, &v.offline.language, wav).await?;
+            let model = whisper::resolve(&core.app, &v.offline.model_path)?;
+            let raw = llm::offline_whisper(model, v.offline.language.clone(), samples).await?;
             Ok(polish_or_raw(core, raw).await)
         }
     }
@@ -268,10 +278,10 @@ async fn process(core: Arc<Core>, samples: Vec<f32>) {
         return;
     }
     if recorder::peak(&samples) < 0.004 {
-        return fail(&core, tr("没有录到声音，检查麦克风", "No sound recorded; check the microphone"));
+        return fail(&core, tr("没有录到声音，检查键盘麦克风", "No sound recorded; check the keyboard microphone"));
     }
     let wav = recorder::encode_wav(&samples);
-    let out = match recognize(&core, wav).await {
+    let out = match recognize(&core, wav, samples).await {
         Ok(o) => o,
         Err(e) => return fail(&core, format!("{e}")),
     };
@@ -413,9 +423,6 @@ pub fn source_status(core: &Core) -> SourceStatus {
             t!("{app} · 选中文字后按 {} 或 Record 键整理", "{app} · select text, then press {} or Record to polish", s.voice.ime.hotkey)
         }
         VoiceSource::Internal => {
-            if let Some(why) = internal_blocker() {
-                problems.push(why);
-            }
             match s.voice.method {
                 VoiceMethod::Native => {
                     if !keys.native {
@@ -430,8 +437,8 @@ pub fn source_status(core: &Core) -> SourceStatus {
                     t!("转写后整理 · {}", "Transcribe + polish · {}", s.voice.asr.model)
                 }
                 VoiceMethod::Offline => {
-                    if s.voice.offline.exe_path.trim().is_empty() || s.voice.offline.model_path.trim().is_empty() {
-                        problems.push(tr("还没有设置本机转写程序和模型", "On-device transcriber and model not set").into());
+                    if let Err(e) = whisper::resolve(&core.app, &s.voice.offline.model_path) {
+                        problems.push(e.to_string());
                     }
                     tr("本机离线转写 · whisper.cpp", "On-device · whisper.cpp").into()
                 }

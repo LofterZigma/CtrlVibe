@@ -201,36 +201,12 @@ pub async fn native_gemini(base: &str, key: &str, model: &str, wav: &[u8]) -> Re
 }
 
 /// 本机离线转写：调用 whisper.cpp 的命令行程序
-pub async fn offline_whisper(exe: &str, model: &str, language: &str, wav: Vec<u8>) -> Result<String> {
-    if exe.trim().is_empty() || model.trim().is_empty() {
-        tbail!("本机转写：还没有设置 whisper 程序和模型文件", "On-device: whisper program and model file not set");
-    }
-    if !std::path::Path::new(exe.trim()).exists() {
-        tbail!("本机转写：找不到程序 {exe}", "On-device: program not found {exe}");
-    }
-    if !std::path::Path::new(model.trim()).exists() {
-        tbail!("本机转写：找不到模型 {model}", "On-device: model not found {model}");
-    }
-    let path = std::env::temp_dir().join(format!("ctrlvibe-{}.wav", std::process::id()));
-    tokio::fs::write(&path, wav).await?;
-    let mut cmd = tokio::process::Command::new(exe.trim());
-    cmd.arg("-m").arg(model.trim()).arg("-f").arg(&path).arg("-nt").arg("-np");
-    let lang = if language.trim().is_empty() { "auto" } else { language.trim() };
-    cmd.arg("-l").arg(lang);
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x0800_0000);
-    }
-    let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
-        .await
-        .map_err(|_| tanyhow!("本机转写：超过 120 秒没有结果", "On-device: no result after 120 seconds"))?
-        .map_err(|e| tanyhow!("本机转写：无法运行程序：{e}", "On-device: cannot run the program: {e}"))?;
-    let _ = tokio::fs::remove_file(&path).await;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(120).collect::<String>();
-        tbail!("本机转写失败：{last}", "On-device transcription failed: {last}");
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(""))
+pub async fn offline_whisper(model: std::path::PathBuf, language: String, samples: Vec<f32>) -> Result<String> {
+    tokio::time::timeout(
+        Duration::from_secs(180),
+        tokio::task::spawn_blocking(move || super::whisper::transcribe(&model, &language, &samples)),
+    )
+    .await
+    .map_err(|_| tanyhow!("本机转写：超过 180 秒没有结果", "On-device: no result after 180 seconds"))?
+    .map_err(|e| tanyhow!("本机转写：内部错误：{e}", "On-device: internal error: {e}"))?
 }

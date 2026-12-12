@@ -97,9 +97,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           )}
           {step === 2 && (
             <>
-              <h1>{tr("语音授权", "Voice access")}</h1>
-              <p>{tr("Record 键录音需要麦克风权限。也可以先选「免费输入法」，用微信或豆包输入法说话，再由 CtrlVibe 整理。", "Recording with the Record key needs microphone access. You can also pick \"Free input method\": dictate with WeChat or Doubao IME and let CtrlVibe polish it.")}</p>
-              <PermRows ids={["microphone", "speechRecognition"]} />
+              <h1>{tr("语音输入", "Voice input")}</h1>
+              <p>{tr("Record 键用键盘自带的麦克风录音，电脑不需要麦克风权限。也可以先选「免费输入法」，用微信或豆包输入法说话，再由 CtrlVibe 整理。", "The Record key records with the keyboard's own microphone, so the computer needs no microphone access. You can also pick \"Free input method\": dictate with WeChat or Doubao IME and let CtrlVibe polish it.")}</p>
               {settings && (
                 <div className="seg">
                   <button

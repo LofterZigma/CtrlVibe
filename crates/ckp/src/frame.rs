@@ -13,6 +13,18 @@ pub const FRAME_BYTES: usize = 63;
 pub const MAX_PAYLOAD: usize = 60;
 /// 分片帧的命令码
 pub const FRAG: u8 = 0xE0;
+/// 键盘上报的音频块：负载是 16 位小端采样，16 kHz 单声道
+pub const AUDIO: u8 = 0x0A;
+pub const AUDIO_RATE: u32 = 16_000;
+
+/// 校验通过的音频帧返回采样字节，其他帧返回 None
+pub fn audio_payload(frame: &[u8]) -> Option<&[u8]> {
+    if frame.len() != FRAME_BYTES || frame[0] != AUDIO || frame[FRAME_BYTES - 1] != xor(frame) {
+        return None;
+    }
+    let n = (frame[1] as usize).min(MAX_PAYLOAD);
+    Some(&frame[2..2 + n - n % 2])
+}
 /// 分片头：原命令码 + 序号 + 片号 + 总片数 + CRC32
 const FRAG_HEADER: usize = 8;
 const FRAG_DATA: usize = MAX_PAYLOAD - FRAG_HEADER;
@@ -52,6 +64,7 @@ impl Coded for HostMsg {
             HostMsg::Ping { .. } => 0x44,
             HostMsg::Icon { .. } => 0x45,
             HostMsg::Pet { .. } => 0x46,
+            HostMsg::Mic { .. } => 0x47,
         }
     }
 }
@@ -245,6 +258,16 @@ mod tests {
             }
         }
         assert_eq!(out, Some(msg));
+    }
+
+    #[test]
+    fn audio_frame_round_trip() {
+        let pcm: Vec<u8> = (0..60u8).collect();
+        let f = super::raw_frame(super::AUDIO, &pcm);
+        assert_eq!(super::audio_payload(&f), Some(&pcm[..]));
+        let mut bad = f.clone();
+        bad[5] ^= 1;
+        assert_eq!(super::audio_payload(&bad), None);
     }
 
     #[test]

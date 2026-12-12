@@ -341,84 +341,147 @@ struct WhisperDlProgress {
     source: String,
 }
 
+static WHISPER_DL_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// 下载 whisper ggml 模型到 app 配置目录下的 models/ 子目录。
 /// 返回保存的绝对路径。进度通过 core://whisper-dl-progress 推给界面。
 /// model 可传 "ggml-tiny"（约 75 MB）或 "ggml-base"（约 142 MB）。
+/// 下完会核对精确字节数和文件头，不完整的一律丢弃重来，不会留下半截文件被当成可用。
 #[tauri::command]
 async fn whisper_model_download(app: AppHandle, model: String) -> Result<String, String> {
     use futures::StreamExt;
     use std::io::Write;
+    use std::sync::atomic::Ordering;
 
     let name = match model.as_str() {
         "ggml-base" => "ggml-base",
         _ => "ggml-tiny",
     };
+    let expected = voice::whisper::expected_size(name).ok_or_else(|| "unknown model".to_string())?;
     let filename = format!("{name}.bin");
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let models_dir = dir.join("models");
+    let models_dir = voice::whisper::models_dir(&app);
     std::fs::create_dir_all(&models_dir).map_err(|e| e.to_string())?;
     let dest = models_dir.join(&filename);
 
-    if let Ok(meta) = std::fs::metadata(&dest) {
-        if meta.len() > 1_000_000 {
-            return Ok(dest.to_string_lossy().into_owned());
+    if voice::whisper::is_valid(&dest, expected) {
+        return Ok(dest.to_string_lossy().into_owned());
+    }
+    if WHISPER_DL_BUSY.swap(true, Ordering::AcqRel) {
+        return Err(tr("已经有一个模型在下载", "A model is already downloading").into());
+    }
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            WHISPER_DL_BUSY.store(false, std::sync::atomic::Ordering::Release);
         }
     }
+    let _release = Release;
+    // 损坏、下到一半遗留的文件
+    let _ = std::fs::remove_file(&dest);
 
     let sources = [
         format!("https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/{filename}"),
         format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{filename}"),
     ];
 
+    // 不设整体超时（慢网络下 142 MB 可能要十几分钟），只要求 30 秒内必须有数据到来
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(12))
-        .timeout(std::time::Duration::from_secs(600))
         .build()
         .map_err(|e| e.to_string())?;
 
+    let tmp = dest.with_extension("part");
     let mut last_err = String::new();
     for source in &sources {
-        let _ = app.emit("core://whisper-dl-progress", &WhisperDlProgress {
-            model: name.into(), done: 0, total: 0, source: source.clone(),
-        });
+        let emit = |done: u64| {
+            let _ = app.emit("core://whisper-dl-progress", &WhisperDlProgress {
+                model: name.into(), done, total: expected, source: source.clone(),
+            });
+        };
+        emit(0);
         let resp = match client.get(source).send().await {
             Ok(r) if r.status().is_success() => r,
-            Ok(r) => { last_err = format!("HTTP {}", r.status()); continue; }
-            Err(e) => { last_err = e.to_string(); continue; }
+            Ok(r) => { last_err = format!("{source}: HTTP {}", r.status()); continue; }
+            Err(e) => { last_err = format!("{source}: {e}"); continue; }
         };
-        let total = resp.content_length().unwrap_or(0);
-        let mut stream = resp.bytes_stream();
-        let tmp = dest.with_extension("part");
         let mut file = match std::fs::File::create(&tmp) {
             Ok(f) => f,
-            Err(e) => { last_err = e.to_string(); continue; }
+            Err(e) => return Err(format!("{}: {e}", tr("无法写入模型文件", "Cannot write the model file"))),
         };
+        let mut stream = resp.bytes_stream();
         let mut done: u64 = 0;
         let mut ok = false;
+        let mut last_emit = std::time::Instant::now();
         loop {
-            match stream.next().await {
-                Some(Ok(chunk)) => {
+            match tokio::time::timeout(std::time::Duration::from_secs(30), stream.next()).await {
+                Err(_) => { last_err = format!("{source}: {}", tr("30 秒没有收到数据", "no data for 30 s")); break; }
+                Ok(Some(Ok(chunk))) => {
                     if let Err(e) = file.write_all(&chunk) {
-                        last_err = e.to_string();
+                        last_err = format!("{}: {e}", tr("写入失败（磁盘已满？）", "write failed (disk full?)"));
                         break;
                     }
                     done += chunk.len() as u64;
-                    let _ = app.emit("core://whisper-dl-progress", &WhisperDlProgress {
-                        model: name.into(), done, total, source: source.clone(),
-                    });
+                    if last_emit.elapsed() >= std::time::Duration::from_millis(100) {
+                        last_emit = std::time::Instant::now();
+                        emit(done);
+                    }
                 }
-                Some(Err(e)) => { last_err = e.to_string(); break; }
-                None => { ok = true; break; }
+                Ok(Some(Err(e))) => { last_err = format!("{source}: {e}"); break; }
+                Ok(None) => { ok = true; break; }
             }
         }
+        let flushed = file.flush().and_then(|_| file.sync_all());
         drop(file);
-        if ok {
-            std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-            return Ok(dest.to_string_lossy().into_owned());
+        if ok && flushed.is_ok() && done == expected {
+            if let Err(e) = std::fs::rename(&tmp, &dest) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e.to_string());
+            }
+            if voice::whisper::is_valid(&dest, expected) {
+                emit(expected);
+                return Ok(dest.to_string_lossy().into_owned());
+            }
+            let _ = std::fs::remove_file(&dest);
+            last_err = format!("{source}: {}", tr("文件校验失败", "file check failed"));
+        } else if ok {
+            last_err = format!("{source}: {}", t!("文件不完整（{done}/{expected} 字节）", "incomplete file ({done}/{expected} bytes)"));
         }
         let _ = std::fs::remove_file(&tmp);
     }
     Err(format!("{}: {last_err}", tr("下载失败", "Download failed")))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WhisperModelState {
+    name: String,
+    installed: bool,
+    path: String,
+}
+
+/// 各模型是否已下载完整
+#[tauri::command]
+fn whisper_models(app: AppHandle) -> Vec<WhisperModelState> {
+    let dir = voice::whisper::models_dir(&app);
+    voice::whisper::installed(&app)
+        .into_iter()
+        .map(|(name, installed)| WhisperModelState { path: dir.join(format!("{name}.bin")).to_string_lossy().into_owned(), name, installed })
+        .collect()
+}
+
+/// 删除已下载的模型（含下到一半的残留）
+#[tauri::command]
+fn whisper_model_delete(app: AppHandle, model: String) -> Result<(), String> {
+    if voice::whisper::expected_size(&model).is_none() {
+        return Err("unknown model".into());
+    }
+    let p = voice::whisper::models_dir(&app).join(format!("{model}.bin"));
+    for f in [p.with_extension("part"), p] {
+        if f.exists() {
+            std::fs::remove_file(&f).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 // ———————————————————— 开发者：刷本地固件 ————————————————————
@@ -670,7 +733,9 @@ pub fn run() {
             esptool_verify,
             esptool_delete,
             flash_run,
-            whisper_model_download
+            whisper_model_download,
+            whisper_models,
+            whisper_model_delete
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir().expect("找不到配置目录");

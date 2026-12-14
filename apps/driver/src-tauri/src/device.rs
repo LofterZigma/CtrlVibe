@@ -23,9 +23,11 @@ const PING_EVERY: Duration = Duration::from_secs(4);
 /// 这么久没收到键盘任何报文就认为断了
 const DEAD_AFTER: Duration = Duration::from_secs(12);
 
-/// 键盘（ESP32-S3 原生 USB）的 VID/PID
+/// 键盘（ESP32-S3 原生 USB）的 VID/PID。
+/// 0x1001 是芯片自带的 USB 串口/JTAG（旧固件、ROM 下载模式）；
+/// 0x4301 是新固件的复合设备（CKP 串口 + USB 麦克风）。
 const KEYBOARD_VID: u16 = 0x303A;
-const KEYBOARD_PID: u16 = 0x1001;
+const KEYBOARD_PIDS: [u16; 2] = [0x1001, 0x4301];
 
 /// 插着的键盘串口名（按 VID/PID 认）
 pub fn usb_ports() -> Vec<String> {
@@ -33,7 +35,7 @@ pub fn usb_ports() -> Vec<String> {
     let mut out: Vec<String> = tokio_serial::available_ports()
         .unwrap_or_default()
         .into_iter()
-        .filter(|p| matches!(&p.port_type, SerialPortType::UsbPort(u) if u.vid == KEYBOARD_VID && u.pid == KEYBOARD_PID))
+        .filter(|p| matches!(&p.port_type, SerialPortType::UsbPort(u) if u.vid == KEYBOARD_VID && KEYBOARD_PIDS.contains(&u.pid)))
         .map(|p| p.port_name)
         .collect();
     out.sort();

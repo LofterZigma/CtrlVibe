@@ -139,7 +139,7 @@ fn start(core: &Arc<Core>) {
                 st.voice.set_status(TaskStatus::Idle, tr("松开或再按一下结束", "Release or press again to stop").into(), 0);
             }
             core.refresh();
-            // 2 秒内一个音频帧都没收到：多半是固件太旧，没有麦克风功能
+            // 2 秒内一个音频块都没收到：麦克风没权限、被占用，或固件太旧
             let me = core.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -153,8 +153,8 @@ fn start(core: &Arc<Core>) {
                     fail(
                         &me,
                         tr(
-                            "键盘没有送来音频，请把键盘固件更新到支持麦克风的版本",
-                            "The keyboard sent no audio; update its firmware to a version with microphone support",
+                            "没有收到音频：请检查系统的麦克风权限，并确认键盘固件是支持 USB 麦克风的版本",
+                            "No audio received: check the system microphone permission and that the keyboard firmware supports the USB microphone",
                         ),
                     );
                 }

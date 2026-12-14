@@ -4,6 +4,8 @@
 <dict>
   <key>NSBluetoothAlwaysUsageDescription</key>
   <string>CtrlVibe 通过蓝牙连接 CtrlVibe 键盘。</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>CtrlVibe 需要通过键盘的麦克风录下你按 Record 键时说的话。</string>
   <key>LSUIElement</key>
   <false/>
 </dict>

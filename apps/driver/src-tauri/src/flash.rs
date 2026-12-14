@@ -17,7 +17,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const KEYBOARD_VID: u16 = 0x303A;
-const KEYBOARD_PID: u16 = 0x1001;
+const KEYBOARD_PIDS: [u16; 2] = [0x1001, 0x4301];
+/// 新固件（USB 复合设备：串口 + 麦克风）用 TinyUSB 的 CDC，不是芯片自带的 USB 串口/JTAG
+const KEYBOARD_PID_OTG: u16 = 0x4301;
+/// 芯片自带的 USB 串口/JTAG：旧固件和 ROM 下载模式
+const KEYBOARD_PID_ROM: u16 = 0x1001;
 const FLASH_SIZE: &str = "16MB";
 const APP_OFFSET: u32 = 0x10000;
 const CHUNK: usize = 64 * 1024;
@@ -340,11 +344,11 @@ pub async fn download_esptool(
 
 // ———————————————————— 串口 / 计划检查 ————————————————————
 
-/// 键盘的 USB 串口（VID 303A / PID 1001）
+/// 键盘的 USB 串口（VID 303A，PID 1001 或新固件的 4301）
 pub fn find_port() -> Option<String> {
     use tokio_serial::SerialPortType;
     tokio_serial::available_ports().ok()?.into_iter().find_map(|p| match &p.port_type {
-        SerialPortType::UsbPort(u) if u.vid == KEYBOARD_VID && u.pid == KEYBOARD_PID => Some(p.port_name.clone()),
+        SerialPortType::UsbPort(u) if u.vid == KEYBOARD_VID && KEYBOARD_PIDS.contains(&u.pid) => Some(p.port_name.clone()),
         _ => None,
     })
 }
@@ -451,12 +455,48 @@ fn wait_port(timeout: Duration) -> Option<String> {
     }
 }
 
+/// 这个串口是不是新固件的 TinyUSB CDC（复合设备：串口 + USB 麦克风）
+fn is_otg_port(port: &str) -> bool {
+    use tokio_serial::SerialPortType;
+    tokio_serial::available_ports().ok().is_some_and(|ps| {
+        ps.iter().any(|p| p.port_name == port && matches!(&p.port_type, SerialPortType::UsbPort(u) if u.vid == KEYBOARD_VID && u.pid == KEYBOARD_PID_OTG))
+    })
+}
+
+/// 芯片 ROM 下载模式的串口（VID 303A / PID 1001）
+fn find_rom_port() -> Option<String> {
+    use tokio_serial::SerialPortType;
+    tokio_serial::available_ports().ok()?.into_iter().find_map(|p| match &p.port_type {
+        SerialPortType::UsbPort(u) if u.vid == KEYBOARD_VID && u.pid == KEYBOARD_PID_ROM => Some(p.port_name.clone()),
+        _ => None,
+    })
+}
+
+/// 新固件不响应 DTR/RTS 复位（电脑端程序打开串口时会误触发），只认「以 1200 波特打开串口」：
+/// 键盘收到后重启进 ROM 下载模式，换成 PID 1001 的串口。返回可以交给 esptool 的串口名
+fn download_port(port: &str) -> Result<String> {
+    if !is_otg_port(port) {
+        return Ok(port.to_string());
+    }
+    drop(tokio_serial::new(port, 1200).open());
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(300));
+        if let Some(p) = find_rom_port() {
+            std::thread::sleep(Duration::from_millis(500));  // 等系统把串口准备好
+            return Ok(p);
+        }
+    }
+    bail!(tr("键盘没有进入下载模式，请按住 BOOT 再按一下 RESET 后重试", "The keyboard did not enter download mode; hold BOOT, press RESET, then retry"))
+}
+
 fn esptool_args(port: &str, baud: u32, after: &str, stub: bool, writes: &[(u32, String)]) -> Vec<String> {
+    let before = "default_reset";
     let mut a: Vec<String> = vec![
         "--chip".into(), "esp32s3".into(),
         "--port".into(), port.into(),
         "--baud".into(), baud.to_string(),
-        "--before".into(), "default_reset".into(),
+        "--before".into(), before.into(),
         "--after".into(), after.into(),
     ];
     if !stub { a.push("--no-stub".into()); }
@@ -486,7 +526,8 @@ pub fn run(plan: &FlashPlan, mode: FlashMode, emit: &mut dyn FnMut(Progress)) ->
 fn fast(et: &str, port: &str, parts: &[Part], total: u64, emit: &mut dyn FnMut(Progress)) -> Result<()> {
     let writes: Vec<(u32, String)> = parts.iter().map(|p| (p.offset, p.path.clone())).collect();
     let (mut idx, mut done) = (0usize, 0u64);
-    let (_, tail) = run_esptool(et, &esptool_args(port, 921_600, "hard_reset", true, &writes), &mut |l| {
+    let port = download_port(port)?;
+    let (_, tail) = run_esptool(et, &esptool_args(&port, 921_600, "hard_reset", true, &writes), &mut |l| {
         if l.contains("Hash of data verified") && idx < parts.len() {
             done += parts[idx].size;
             idx += 1;
@@ -527,6 +568,13 @@ fn safe(et: &str, parts: &[Part], total: u64, emit: &mut dyn FnMut(Progress)) ->
             let Some(port) = wait_port(Duration::from_secs(10)) else {
                 why = tr("串口没有回来", "The serial port did not come back").into();
                 continue;
+            };
+            let port = match download_port(&port) {
+                Ok(p) => p,
+                Err(e) => {
+                    why = e.to_string();
+                    continue;
+                }
             };
             let (v, tail) = run_esptool(et, &esptool_args(&port, 115_200, after, false, &[(*off, path.clone())]), &mut |l| {
                 let cur = pct(l).map_or(0.0, |p| *size as f32 * p / 100.0);

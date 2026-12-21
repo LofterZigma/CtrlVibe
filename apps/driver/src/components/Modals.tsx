@@ -1,10 +1,53 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, errText, type Imported, type Settings, type Slot, type WhisperDlProgress } from "../api";
+import { api, errText, keyFromEvent, onMac, type Imported, type Settings, type Slot, type WhisperDlProgress } from "../api";
 import { useApp } from "../state";
 import { tr } from "../i18n";
 import { Select } from "./Select";
+
+const ACCEL_KEY: Record<string, string> = {
+  enter: "Enter", esc: "Escape", tab: "Tab", space: "Space", backspace: "Backspace", delete: "Delete",
+  up: "Up", down: "Down", left: "Left", right: "Right", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown",
+};
+
+/** 点击后按下组合键即可录入快捷键（不依赖按钮焦点，Mac 上点击按钮不会获得焦点） */
+function HotkeyInput({ value, disabled, onChange }: { value: string; disabled?: boolean; onChange: (v: string) => void }) {
+  const [rec, setRec] = useState(false);
+  useEffect(() => {
+    if (!rec) return;
+    const down = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape" && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) {
+        setRec(false);
+        return;
+      }
+      const k = keyFromEvent(e);
+      if (!k) return; // 只按下了修饰键，继续等待
+      const mods: string[] = [];
+      if (onMac()) {
+        if (e.metaKey) mods.push("CommandOrControl");
+        if (e.ctrlKey) mods.push("Control");
+      } else {
+        if (e.ctrlKey) mods.push("CommandOrControl");
+        if (e.metaKey) mods.push("Super");
+      }
+      if (e.altKey) mods.push("Alt");
+      if (e.shiftKey) mods.push("Shift");
+      if (mods.length === 0) return; // 全局快捷键至少要一个修饰键
+      onChange([...mods, ACCEL_KEY[k] ?? k.toUpperCase()].join("+"));
+      setRec(false);
+    };
+    window.addEventListener("keydown", down, true);
+    return () => window.removeEventListener("keydown", down, true);
+  }, [rec, onChange]);
+  return (
+    <button type="button" className={rec ? "on" : ""} disabled={disabled} onClick={() => setRec((r) => !r)} onBlur={() => setRec(false)}>
+      {rec ? tr("请按下组合键…（Esc 取消）", "Press a combo… (Esc to cancel)") : value || tr("点击录入", "Click to record")}
+    </button>
+  );
+}
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -300,15 +343,14 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
           </div>
           <div className="row">
             <span className="label">{tr("整理快捷键", "Polish shortcut")}</span>
-            <input
+            <HotkeyInput
               value={v.ime.hotkey}
               disabled={!permOk("inputMonitoring")}
-              onChange={(e) => setV({ ime: { ...v.ime, hotkey: e.target.value } })}
-              placeholder="CommandOrControl+Alt+J"
+              onChange={(h) => setV({ ime: { ...v.ime, hotkey: h } })}
             />
             {!permOk("inputMonitoring") && <span className="bad">{permWhy("inputMonitoring")}{tr("，快捷键不可用", "; shortcut unavailable")}</span>}
           </div>
-          <p className="hint">{tr("格式如 CommandOrControl+Alt+J、Ctrl+Shift+Space。CommandOrControl 在 Windows 上是 Ctrl，macOS 上是 ⌘。", "Format: CommandOrControl+Alt+J, Ctrl+Shift+Space. CommandOrControl is Ctrl on Windows and ⌘ on macOS.")}</p>
+          <p className="hint">{tr("点击上面的按钮后直接按下想用的组合键（至少含一个修饰键）。CommandOrControl 在 Windows 上是 Ctrl，macOS 上是 ⌘。", "Click the button, then press the combo you want (at least one modifier). CommandOrControl is Ctrl on Windows and ⌘ on macOS.")}</p>
         </div>
       ) : (
         <fieldset className="group">

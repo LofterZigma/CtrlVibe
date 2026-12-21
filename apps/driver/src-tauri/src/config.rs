@@ -202,6 +202,9 @@ pub struct LightsConfig {
     pub idle_uses_switch_color: bool,
     /// 电量低于等于这个值（且没在充电）时进入低电状态
     pub low_battery_at: u8,
+    /// 空闲多少分钟后熄灭灯条；0 表示不熄灭。有操作或状态变化时恢复
+    #[serde(default)]
+    pub auto_off_min: u32,
     pub idle: LightStyle,
     pub processing: LightStyle,
     pub done: LightStyle,
@@ -418,6 +421,7 @@ impl Default for LightsConfig {
             brightness: 70,
             idle_uses_switch_color: true,
             low_battery_at: 15,
+            auto_off_min: 0,
             idle: style("#94a3b8", Solid),
             processing: style("#a855f7", Flow),
             done: style("#22c55e", Solid),
@@ -521,6 +525,7 @@ impl Config {
         l.low_battery.color = clean_color(&l.low_battery.color, &d.low_battery.color);
         self.lights.brightness = self.lights.brightness.min(100);
         self.lights.low_battery_at = self.lights.low_battery_at.min(100);
+        self.lights.auto_off_min = self.lights.auto_off_min.min(24 * 60);
         self.screen.brightness = self.screen.brightness.clamp(5, 100);
     }
 
@@ -579,6 +584,7 @@ impl Config {
         n += (self.lights.brightness != other.lights.brightness) as usize;
         n += (self.lights.idle_uses_switch_color != other.lights.idle_uses_switch_color) as usize;
         n += (self.lights.low_battery_at != other.lights.low_battery_at) as usize;
+        n += (self.lights.auto_off_min != other.lights.auto_off_min) as usize;
         n += (self.screen != other.screen) as usize;
         n
     }

@@ -388,6 +388,17 @@ export function LightsEditor() {
           <input type="range" min={5} max={50} value={L.lowBatteryAt} onChange={(e) => set((l) => (l.lowBatteryAt = Number(e.target.value)))} />
           <span className="mono">≤ {L.lowBatteryAt}%</span>
         </div>
+        <div className="row">
+          <span className="label">{tr("定时熄灭", "Auto off")}</span>
+          <select value={L.autoOffMin ?? 0} onChange={(e) => set((l) => (l.autoOffMin = Number(e.target.value)))}>
+            <option value={0}>{tr("不熄灭", "Never")}</option>
+            {[1, 5, 10, 30, 60, 120].map((m) => (
+              <option key={m} value={m}>
+                {tr(`空闲 ${m} 分钟后`, `After ${m} min idle`)}
+              </option>
+            ))}
+          </select>
+        </div>
         <label className="check">
           <input type="checkbox" checked={L.idleUsesSwitchColor} onChange={(e) => set((l) => (l.idleUsesSwitchColor = e.target.checked))} />
           {tr("空闲时用拨杆当前档位的颜色", "Use the switch position's color when idle")}

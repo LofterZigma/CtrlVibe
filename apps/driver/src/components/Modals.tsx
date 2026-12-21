@@ -16,6 +16,18 @@ function HotkeyInput({ value, disabled, onChange }: { value: string; disabled?: 
   const [rec, setRec] = useState(false);
   useEffect(() => {
     if (!rec) return;
+    // 单独按一个修饰键（如 Command）：按下期间没按过别的键，松开时录入
+    let lone: string | null = null;
+    const MOD_ONLY = ["Meta", "Control", "Alt", "Shift"];
+    const up = (e: KeyboardEvent) => {
+      if (lone && e.key === lone) {
+        e.preventDefault();
+        e.stopPropagation();
+        onChange(lone);
+        setRec(false);
+      }
+      lone = null;
+    };
     const down = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -24,7 +36,12 @@ function HotkeyInput({ value, disabled, onChange }: { value: string; disabled?: 
         return;
       }
       const k = keyFromEvent(e);
-      if (!k) return; // 只按下了修饰键，继续等待
+      if (!k) {
+        // 只按下了修饰键：若之后没有别的键，松开时作为单修饰键快捷键
+        if (MOD_ONLY.includes(e.key) && !e.repeat) lone = lone === null && !(e.ctrlKey && e.key !== "Control") ? e.key : null;
+        return;
+      }
+      lone = null;
       const mods: string[] = [];
       if (onMac()) {
         if (e.metaKey) mods.push("CommandOrControl");
@@ -35,12 +52,15 @@ function HotkeyInput({ value, disabled, onChange }: { value: string; disabled?: 
       }
       if (e.altKey) mods.push("Alt");
       if (e.shiftKey) mods.push("Shift");
-      if (mods.length === 0) return; // 全局快捷键至少要一个修饰键
-      onChange([...mods, ACCEL_KEY[k] ?? k.toUpperCase()].join("+"));
+      onChange([...mods, ACCEL_KEY[k] ?? k.toUpperCase()].join("+")); // 允许单键（如 F8）
       setRec(false);
     };
     window.addEventListener("keydown", down, true);
-    return () => window.removeEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+    };
   }, [rec, onChange]);
   return (
     <button type="button" className={rec ? "on" : ""} disabled={disabled} onClick={() => setRec((r) => !r)} onBlur={() => setRec(false)}>
@@ -350,7 +370,7 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
             />
             {!permOk("inputMonitoring") && <span className="bad">{permWhy("inputMonitoring")}{tr("，快捷键不可用", "; shortcut unavailable")}</span>}
           </div>
-          <p className="hint">{tr("点击上面的按钮后直接按下想用的组合键（至少含一个修饰键）。CommandOrControl 在 Windows 上是 Ctrl，macOS 上是 ⌘。", "Click the button, then press the combo you want (at least one modifier). CommandOrControl is Ctrl on Windows and ⌘ on macOS.")}</p>
+          <p className="hint">{tr("点击上面的按钮后直接按键：可以是单个键（如 F8）、组合键，或单独按一下 Command / Ctrl / Alt / Shift 再松开。CommandOrControl 在 Windows 上是 Ctrl，macOS 上是 ⌘。", "Click the button, then press a single key (e.g. F8), a combo, or just tap Command / Ctrl / Alt / Shift alone. CommandOrControl is Ctrl on Windows and ⌘ on macOS.")}</p>
         </div>
       ) : (
         <fieldset className="group">

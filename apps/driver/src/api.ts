@@ -75,6 +75,8 @@ export interface LightsConfig {
   brightness: number;
   idleUsesSwitchColor: boolean;
   lowBatteryAt: number;
+  /** 空闲多少分钟后熄灭灯条；0 = 不熄灭 */
+  autoOffMin: number;
   idle: LightStyle;
   processing: LightStyle;
   done: LightStyle;

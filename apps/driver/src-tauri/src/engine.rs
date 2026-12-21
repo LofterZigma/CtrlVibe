@@ -84,6 +84,10 @@ pub struct State {
     pub chord_layer: Option<(Vec<u8>, Vec<crate::config::ChordThen>)>,
     pub last_frame: Option<ScreenFrame>,
     pub last_light: Option<LightCmd>,
+    /// 灯条最近一次「有动静」的时刻，用来计算定时熄灭
+    pub light_since: Instant,
+    /// 上次刷新时的操作特征（拨杆、模式、连接、旋钮、按住的键）；变了就算有动静
+    pub light_wake: (u8, String, bool, Instant, usize),
     /// 已经发给键盘的自定义图标编号；连接重建或强制刷新时清空，会重发
     pub icon_sent: Option<u32>,
     pub device_rev_ok: bool,
@@ -216,6 +220,8 @@ impl Core {
             chord_layer: None,
             last_frame: None,
             last_light: None,
+            light_since: Instant::now(),
+            light_wake: (0, String::new(), false, Instant::now(), 0),
             icon_sent: None,
             device_rev_ok: false,
         };
@@ -413,7 +419,12 @@ impl Core {
         } else {
             style.color.clone()
         };
-        let light = LightCmd { state, color, effect: style.effect, brightness: lights.brightness };
+        // 定时熄灭：只在空闲状态下生效，录音、处理中、完成、报错、低电照常亮
+        let off = state == LightState::Idle
+            && lights.auto_off_min > 0
+            && now.duration_since(st.light_since) >= Duration::from_secs(lights.auto_off_min as u64 * 60);
+        let effect = if off { ckp::LightEffect::Off } else { style.effect };
+        let light = LightCmd { state, color, effect, brightness: lights.brightness };
         (Some(frame), Some(light))
     }
 
@@ -572,6 +583,13 @@ impl Core {
             st.voice.expire();
             if st.knob_level == KnobLevel::Model && st.knob_touched.elapsed() > Duration::from_secs(10) {
                 st.knob_level = KnobLevel::Tool;
+            }
+            // 有操作或灯条不在空闲状态，就重新开始计时
+            let wake = (st.switch_pos, st.runtime.active_mode.clone(), st.link.is_some(), st.knob_touched, st.held.len());
+            let busy = st.last_light.as_ref().map_or(false, |l| l.state != LightState::Idle);
+            if wake != st.light_wake || busy {
+                st.light_wake = wake;
+                st.light_since = Instant::now();
             }
             let (frame, light) = Self::compose(&st);
             let fc = force || frame != st.last_frame;

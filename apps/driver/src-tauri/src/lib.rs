@@ -558,9 +558,67 @@ async fn flash_run(app: AppHandle, core: CoreState<'_>, path: String, mode: flas
     res
 }
 
+/// 「单独按一下修饰键」快捷键的目标键；None 表示不启用
+static MOD_TARGET: std::sync::Mutex<Option<Vec<rdev::Key>>> = std::sync::Mutex::new(None);
+
+fn modifier_keys(s: &str) -> Option<Vec<rdev::Key>> {
+    use rdev::Key::*;
+    match s.trim().to_ascii_lowercase().as_str() {
+        "meta" | "command" | "cmd" | "super" | "win" => Some(vec![MetaLeft, MetaRight]),
+        "control" | "ctrl" => Some(vec![ControlLeft, ControlRight]),
+        "alt" | "option" => Some(vec![Alt, AltGr]),
+        "shift" => Some(vec![ShiftLeft, ShiftRight]),
+        _ => None,
+    }
+}
+
+/// 常驻监听线程：按下目标修饰键、期间没按过别的键或鼠标，松开时触发整理
+fn start_modifier_listener(core: Arc<Core>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(move || {
+        std::thread::spawn(move || {
+            let mut down = false;
+            let mut dirty = false;
+            let res = rdev::listen(move |ev| {
+                let hit = |k: &rdev::Key| MOD_TARGET.lock().unwrap().as_ref().map_or(false, |v| v.contains(k));
+                match ev.event_type {
+                    rdev::EventType::KeyPress(k) => {
+                        if hit(&k) {
+                            if !down {
+                                down = true;
+                                dirty = false;
+                            }
+                        } else if down {
+                            dirty = true;
+                        }
+                    }
+                    rdev::EventType::KeyRelease(k) => {
+                        if hit(&k) {
+                            if down && !dirty {
+                                tauri::async_runtime::spawn(voice::ime_polish(core.clone()));
+                            }
+                            down = false;
+                        }
+                    }
+                    rdev::EventType::ButtonPress(_) => {
+                        if down {
+                            dirty = true;
+                        }
+                    }
+                    _ => {}
+                }
+            });
+            if let Err(e) = res {
+                log::warn!("modifier hotkey listener stopped: {e:?}");
+            }
+        });
+    });
+}
+
 fn register_hotkey(app: &AppHandle, core: &Arc<Core>) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
+    *MOD_TARGET.lock().unwrap() = None;
     let (source, hotkey) = {
         let st = core.st.lock().unwrap();
         (st.settings.voice.source, st.settings.voice.ime.hotkey.clone())
@@ -570,6 +628,11 @@ fn register_hotkey(app: &AppHandle, core: &Arc<Core>) {
     }
     if !permissions::check(PermId::InputMonitoring).usable() {
         core.toast("warn", tr("没有输入监控权限，输入法整理快捷键不可用", "No Input Monitoring access; the IME polish shortcut is unavailable"));
+        return;
+    }
+    if let Some(keys) = modifier_keys(&hotkey) {
+        *MOD_TARGET.lock().unwrap() = Some(keys);
+        start_modifier_listener(core.clone());
         return;
     }
     let c = core.clone();

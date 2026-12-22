@@ -57,6 +57,29 @@ pub enum Action {
 }
 
 impl Action {
+    /// 给界面和状态栏看的短文字
+    pub fn describe(&self) -> String {
+        match self {
+            Action::None => "—".into(),
+            Action::Key { key } => key.to_uppercase(),
+            Action::Combo { mods, key } => {
+                let mut parts: Vec<String> = mods
+                    .iter()
+                    .map(|m| match m {
+                        Mod::Ctrl => "Ctrl",
+                        Mod::Shift => "Shift",
+                        Mod::Alt => "Alt",
+                        Mod::Meta => "Win/⌘",
+                        Mod::Mod => "Ctrl/⌘",
+                    })
+                    .map(String::from)
+                    .collect();
+                parts.push(key.to_uppercase());
+                parts.join("+")
+            }
+            _ => "…".into(),
+        }
+    }
     pub fn key(key: &str) -> Self {
         Action::Key { key: key.into() }
     }
@@ -692,8 +715,12 @@ pub struct OfflineSettings {
 #[serde(rename_all = "camelCase")]
 pub struct ImeSettings {
     pub app: ImeApp,
-    /// 「整理选中文字」的全局快捷键
-    pub hotkey: String,
+    /// 按 Record 键时替用户按下的快捷键（输入法自己的语音输入键）
+    #[serde(default)]
+    pub action: Action,
+    /// false：按一次 Record 执行一次；true：按一次开始模拟按住，下一次按 Record 才松开
+    #[serde(default)]
+    pub hold: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -766,7 +793,7 @@ impl Default for Settings {
             autostart: false,
             voice: VoiceSettings {
                 source: VoiceSource::Internal,
-                ime: ImeSettings { app: ImeApp::Wechat, hotkey: "CommandOrControl+Alt+J".into() },
+                ime: ImeSettings { app: ImeApp::Wechat, action: Action::None, hold: false },
                 method: VoiceMethod::Hybrid,
                 native: NativeSettings {
                     provider: NativeProvider::Gemini,

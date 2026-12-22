@@ -1,73 +1,11 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, errText, keyFromEvent, onMac, type Imported, type Settings, type Slot, type WhisperDlProgress } from "../api";
+import { api, errText, type Imported, type Settings, type Slot, type WhisperDlProgress } from "../api";
 import { useApp } from "../state";
 import { tr } from "../i18n";
+import { KeyCapture } from "../editors/ActionEditor";
 import { Select } from "./Select";
-
-const ACCEL_KEY: Record<string, string> = {
-  enter: "Enter", esc: "Escape", tab: "Tab", space: "Space", backspace: "Backspace", delete: "Delete",
-  up: "Up", down: "Down", left: "Left", right: "Right", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown",
-};
-
-/** 点击后按下组合键即可录入快捷键（不依赖按钮焦点，Mac 上点击按钮不会获得焦点） */
-function HotkeyInput({ value, disabled, onChange }: { value: string; disabled?: boolean; onChange: (v: string) => void }) {
-  const [rec, setRec] = useState(false);
-  useEffect(() => {
-    if (!rec) return;
-    // 单独按一个修饰键（如 Command）：按下期间没按过别的键，松开时录入
-    let lone: string | null = null;
-    const MOD_ONLY = ["Meta", "Control", "Alt", "Shift"];
-    const up = (e: KeyboardEvent) => {
-      if (lone && e.key === lone) {
-        e.preventDefault();
-        e.stopPropagation();
-        onChange(lone);
-        setRec(false);
-      }
-      lone = null;
-    };
-    const down = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape" && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) {
-        setRec(false);
-        return;
-      }
-      const k = keyFromEvent(e);
-      if (!k) {
-        // 只按下了修饰键：若之后没有别的键，松开时作为单修饰键快捷键
-        if (MOD_ONLY.includes(e.key) && !e.repeat) lone = lone === null && !(e.ctrlKey && e.key !== "Control") ? e.key : null;
-        return;
-      }
-      lone = null;
-      const mods: string[] = [];
-      if (onMac()) {
-        if (e.metaKey) mods.push("CommandOrControl");
-        if (e.ctrlKey) mods.push("Control");
-      } else {
-        if (e.ctrlKey) mods.push("CommandOrControl");
-        if (e.metaKey) mods.push("Super");
-      }
-      if (e.altKey) mods.push("Alt");
-      if (e.shiftKey) mods.push("Shift");
-      onChange([...mods, ACCEL_KEY[k] ?? k.toUpperCase()].join("+")); // 允许单键（如 F8）
-      setRec(false);
-    };
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-    return () => {
-      window.removeEventListener("keydown", down, true);
-      window.removeEventListener("keyup", up, true);
-    };
-  }, [rec, onChange]);
-  return (
-    <button type="button" className={rec ? "on" : ""} disabled={disabled} onClick={() => setRec((r) => !r)} onBlur={() => setRec(false)}>
-      {rec ? tr("请按下组合键…（Esc 取消）", "Press a combo… (Esc to cancel)") : value || tr("点击录入", "Click to record")}
-    </button>
-  );
-}
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -279,7 +217,7 @@ const NATIVE_PRESETS = [
 
 /** 录音页里的识别设置表单：来源沿用当前设置，改完点保存一次写入 */
 export function VoiceForm({ onDone }: { onDone: () => void }) {
-  const { settings, saveSettings, voice, refreshVoice, permOk, permWhy } = useApp();
+  const { settings, saveSettings, voice, refreshVoice } = useApp();
   const [s, setS] = useState<Settings | null>(settings);
   const [dlModel, setDlModel] = useState<"ggml-tiny" | "ggml-base">("ggml-tiny");
   const [dlBusy, setDlBusy] = useState(false);
@@ -362,13 +300,24 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
             </Select>
           </div>
           <div className="row">
-            <span className="label">{tr("整理快捷键", "Polish shortcut")}</span>
-            <HotkeyInput
-              value={v.ime.hotkey}
-              disabled={!permOk("inputMonitoring")}
-              onChange={(h) => setV({ ime: { ...v.ime, hotkey: h } })}
+            <span className="label">{tr("输入法语音键", "IME voice key")}</span>
+            <KeyCapture
+              mods={v.ime.action.type === "combo" ? v.ime.action.mods : []}
+              keyValue={v.ime.action.type === "key" || v.ime.action.type === "combo" ? v.ime.action.key : ""}
+              allowMods
+              onChange={(mods, key) => setV({ ime: { ...v.ime, action: mods.length ? { type: "combo", mods, key } : { type: "key", key } } })}
             />
-            {!permOk("inputMonitoring") && <span className="bad">{permWhy("inputMonitoring")}{tr("，快捷键不可用", "; shortcut unavailable")}</span>}
+          </div>
+          <div className="row">
+            <span className="label">{tr("按 Record 时", "On Record")}</span>
+            <div className="seg">
+              <button className={!v.ime.hold ? "on" : ""} onClick={() => setV({ ime: { ...v.ime, hold: false } })}>
+                {tr("执行一次", "Press once")}
+              </button>
+              <button className={v.ime.hold ? "on" : ""} onClick={() => setV({ ime: { ...v.ime, hold: true } })}>
+                {tr("保持按住", "Hold down")}
+              </button>
+            </div>
           </div>
           <p className="hint">{tr("点击上面的按钮后直接按键：可以是单个键（如 F8）、组合键，或单独按一下 Command / Ctrl / Alt / Shift 再松开。CommandOrControl 在 Windows 上是 Ctrl，macOS 上是 ⌘。", "Click the button, then press a single key (e.g. F8), a combo, or just tap Command / Ctrl / Alt / Shift alone. CommandOrControl is Ctrl on Windows and ⌘ on macOS.")}</p>
         </div>

@@ -159,6 +159,11 @@ pub fn mod_key(m: Mod) -> Key {
 pub fn parse_key(name: &str) -> Result<Key> {
     let n = name.trim().to_lowercase();
     let k = match n.as_str() {
+        // 单独的修饰键也能当作按键（输入法的语音快捷键常常就是单按 Ctrl / Alt）
+        "ctrl" | "control" => Key::Control,
+        "shift" => Key::Shift,
+        "alt" | "option" => Key::Alt,
+        "meta" | "cmd" | "command" | "win" | "super" => Key::Meta,
         "enter" | "return" => Key::Return,
         "esc" | "escape" => Key::Escape,
         "tab" => Key::Tab,

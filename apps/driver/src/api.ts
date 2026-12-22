@@ -110,7 +110,7 @@ export interface Settings {
   autostart: boolean;
   voice: {
     source: VoiceSource;
-    ime: { app: "wechat" | "doubao"; hotkey: string };
+    ime: { app: "wechat" | "doubao"; action: Action; hold: boolean };
     method: VoiceMethod;
     native: { provider: "gemini" | "openaiAudio"; baseUrl: string; model: string };
     asr: { baseUrl: string; model: string; language: string };

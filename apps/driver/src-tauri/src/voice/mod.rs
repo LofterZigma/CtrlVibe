@@ -94,9 +94,7 @@ pub fn on_record(core: Arc<Core>, down: bool) {
         (st.settings.voice.source, st.settings.voice.hold_ms, st.voice.phase)
     };
     if source == VoiceSource::Ime {
-        if down {
-            tauri::async_runtime::spawn(ime_polish(core));
-        }
+        ime_shortcut(&core, down);
         return;
     }
     if down {
@@ -339,50 +337,49 @@ async fn write(core: Arc<Core>, out: Outcome) {
     }
 }
 
-/// 输入法来源：整理选中的文字并替换
-pub async fn ime_polish(core: Arc<Core>) {
-    {
-        let mut st = core.st.lock().unwrap();
-        if st.voice.phase != Phase::Idle {
-            return;
-        }
-        st.voice.phase = Phase::Processing;
-        st.voice.set_status(TaskStatus::Processing, tr("读取选中文字…", "Reading selected text…").into(), 0);
-    }
-    core.refresh();
-    if !permissions::check(PermId::Accessibility).usable() {
-        return fail(&core, tr("没有辅助功能权限，无法读取选中文字", "No Accessibility access; cannot read the selection"));
-    }
-    let raw = match core.input.copy_selection().await {
-        Ok(t) => t,
-        Err(e) => return fail(&core, format!("{e}")),
-    };
-    let out = polish_or_raw(&core, raw.clone()).await;
-    if out.note.is_some() || out.text == raw {
-        // 没有整理成功：原文本来就在光标处，保持不动
-        let msg = out.note.unwrap_or_else(|| tr("内容无需整理", "Nothing to polish").into()).replace(tr("写入原文", "wrote the original text"), tr("保留原文", "kept the original text"));
-        {
-            let mut st = core.st.lock().unwrap();
-            st.voice.phase = Phase::Idle;
-            st.voice.set_status(TaskStatus::Done, msg.clone(), 4);
-        }
-        core.toast("warn", msg);
-        core.refresh();
+/// 输入法来源下，「保持按住」模式正在按住的快捷键
+static IME_HELD: std::sync::Mutex<Option<crate::config::Action>> = std::sync::Mutex::new(None);
+
+/// 输入法来源：按下 Record 键就替用户按一次输入法自己的语音快捷键。
+/// 执行一次：按下并松开；保持按住：第一次按 Record 按下不放，下一次按 Record 松开。
+fn ime_shortcut(core: &Arc<Core>, down: bool) {
+    if !down {
         return;
     }
-    // 选区还在，粘贴即替换
-    let n = out.text.chars().count();
-    match core.input.paste(out.text, false).await {
-        Ok(()) => {
-            {
-                let mut st = core.st.lock().unwrap();
-                st.voice.phase = Phase::Idle;
-                st.voice.set_status(TaskStatus::Done, t!("已整理替换 {n} 字", "Polished and replaced {n} chars"), 4);
-                st.flash = Some((LightState::Done, Instant::now()));
-            }
-            core.refresh();
+    let held = IME_HELD.lock().unwrap().take();
+    if let Some(a) = held {
+        core.input.action_up(&a);
+        show(core, TaskStatus::Done, tr("已松开输入法快捷键", "IME shortcut released"), 2);
+        return;
+    }
+    let (action, hold) = {
+        let st = core.st.lock().unwrap();
+        (st.settings.voice.ime.action.clone(), st.settings.voice.ime.hold)
+    };
+    if action == crate::config::Action::None {
+        core.toast("warn", tr("还没有设置输入法的快捷键", "No IME shortcut is set yet"));
+        return;
+    }
+    if hold {
+        if let Err(e) = core.input.action_down(&action) {
+            core.toast("error", format!("{e}"));
+            return;
         }
-        Err(e) => fail(&core, format!("{e}")),
+        *IME_HELD.lock().unwrap() = Some(action);
+        show(core, TaskStatus::Idle, tr("已按住输入法快捷键，再按一次 Record 松开", "IME shortcut held; press Record again to release"), 0);
+    } else {
+        match core.input.action_tap(&action) {
+            Ok(()) => show(core, TaskStatus::Done, tr("已触发输入法快捷键", "IME shortcut sent"), 2),
+            Err(e) => core.toast("error", format!("{e}")),
+        }
+    }
+}
+
+/// 设置变化（换来源、换快捷键）时，把还按着的输入法快捷键松开，免得卡键
+pub fn ime_release(core: &Arc<Core>) {
+    let held = IME_HELD.lock().unwrap().take();
+    if let Some(a) = held {
+        core.input.action_up(&a);
     }
 }
 
@@ -411,16 +408,21 @@ pub fn source_status(core: &Core) -> SourceStatus {
     let summary = match s.voice.source {
         VoiceSource::Ime => {
             if !permissions::check(PermId::Accessibility).usable() {
-                problems.push(tr("需要辅助功能权限才能读取和替换选中文字", "Accessibility access is needed to read and replace the selection").into());
+                problems.push(tr("需要辅助功能权限才能替你按下快捷键", "Accessibility access is needed to press the shortcut for you").into());
             }
-            if !permissions::check(PermId::InputMonitoring).usable() {
-                problems.push(tr("需要输入监控权限才能使用整理快捷键", "Input Monitoring access is needed for the polish shortcut").into());
+            if s.voice.ime.action == crate::config::Action::None {
+                problems.push(tr("还没有设置输入法的语音快捷键", "No IME voice shortcut is set yet").into());
             }
             let app = match s.voice.ime.app {
                 crate::config::ImeApp::Wechat => tr("微信输入法", "WeChat IME"),
                 crate::config::ImeApp::Doubao => tr("豆包输入法", "Doubao IME"),
             };
-            t!("{app} · 选中文字后按 {} 或 Record 键整理", "{app} · select text, then press {} or Record to polish", s.voice.ime.hotkey)
+            let key = s.voice.ime.action.describe();
+            if s.voice.ime.hold {
+                t!("{app} · Record 键 → 按住 {key}，再按一次松开", "{app} · Record holds {key}; press again to release")
+            } else {
+                t!("{app} · Record 键 → 按一次 {key}", "{app} · Record presses {key} once")
+            }
         }
         VoiceSource::Internal => {
             match s.voice.method {

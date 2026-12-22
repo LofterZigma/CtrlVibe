@@ -19,6 +19,9 @@ import { Select } from "../components/Select";
 
 const MODS: Mod[] = ["mod", "ctrl", "shift", "alt", "meta"];
 
+/** 单独按下的修饰键 → 配置里的键名（与后端 parse_key 对应） */
+const LONE_KEY: Record<string, string> = { Control: "ctrl", Shift: "shift", Alt: "alt", Meta: "meta" };
+
 function blank(type: ActionType): Action {
   switch (type) {
     case "none":
@@ -55,9 +58,12 @@ export function KeyCapture({
   const pending = useRef<{ mods: Mod[]; key: string } | null>(null);
   // 当前按住的非修饰键
   const held = useRef(new Set<string>());
+  // 单独按一个修饰键：按下期间没按过别的键，松开时记录；空串表示已作废
+  const lone = useRef<string | null>(null);
   const stop = () => {
     pending.current = null;
     held.current.clear();
+    lone.current = null;
     setListening(false);
   };
   const isModKey = (k: string) => k === "Control" || k === "Shift" || k === "Alt" || k === "Meta";
@@ -69,6 +75,7 @@ export function KeyCapture({
       onClick={() => {
         pending.current = null;
         held.current.clear();
+        lone.current = null;
         setListening(true);
       }}
       onBlur={stop}
@@ -76,7 +83,12 @@ export function KeyCapture({
         if (!listening) return;
         e.preventDefault();
         e.stopPropagation();
-        if (e.repeat || isModKey(e.key)) return;
+        if (e.repeat) return;
+        if (isModKey(e.key)) {
+          lone.current = lone.current === null && !pending.current ? e.key : "";
+          return;
+        }
+        lone.current = "";
         const key = keyFromEvent(e);
         if (!key) return;
         held.current.add(e.code);
@@ -94,8 +106,15 @@ export function KeyCapture({
         if (!listening) return;
         e.preventDefault();
         e.stopPropagation();
+        if (lone.current && e.key === lone.current && !pending.current) {
+          const k = LONE_KEY[e.key];
+          stop();
+          if (k) onChange([], k);
+          return;
+        }
         held.current.delete(e.code);
         const anyMod = e.ctrlKey || e.metaKey || e.altKey || e.shiftKey;
+        if (!anyMod) lone.current = null;
         // macOS 按住 ⌘ 时字母键不会触发 keyup，所以松开修饰键也算结束
         const done = held.current.size === 0 || isModKey(e.key);
         if (pending.current && !anyMod && done) {
@@ -105,7 +124,7 @@ export function KeyCapture({
         }
       }}
     >
-      {listening ? tr("按下按键或组合键，松开后记录…", "Press a key or combo, release to record…") : comboText(allowMods ? mods : [], keyValue)}
+      {listening ? tr("按下按键或组合键，松开后记录（也可单按一个修饰键）…", "Press a key or combo, release to record (a lone modifier works too)…") : comboText(allowMods ? mods : [], keyValue)}
     </button>
   );
 }
@@ -236,7 +255,7 @@ export function ActionEditor({
         <>
           <div className="row">
             <span className="label">{tr("组合", "Shortcut")}</span>
-            <KeyCapture mods={value.mods} keyValue={value.key} allowMods onChange={(mods, key) => onChange({ type: "combo", mods: mods.length ? mods : value.mods, key })} />
+            <KeyCapture mods={value.mods} keyValue={value.key} allowMods onChange={(mods, key) => onChange(!mods.length && ["ctrl", "shift", "alt", "meta"].includes(key) ? { type: "key", key } : { type: "combo", mods: mods.length ? mods : value.mods, key })} />
           </div>
           <ModPicker mods={value.mods} onChange={(mods) => onChange({ ...value, mods })} />
         </>

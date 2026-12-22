@@ -1,6 +1,7 @@
 // 录音（Record 键）相关的全部设置：语音来源、识别方式与密钥、Record 键手感、云整理账号。
 // 从「设置」页和原右侧检查面板里剥离出来，单独占左侧一个按钮。
 import { useState } from "react";
+import { describeAction } from "../api";
 import type { ModalName } from "../components/Chrome";
 import { VoiceForm } from "../components/Modals";
 import { tr } from "../i18n";
@@ -119,7 +120,8 @@ function VoiceSummary() {
     v.source === "ime"
       ? [
           [tr("输入法", "Input method"), v.ime.app === "wechat" ? tr("微信输入法", "WeChat IME") : tr("豆包输入法", "Doubao IME")],
-          [tr("整理快捷键", "Polish shortcut"), v.ime.hotkey],
+          [tr("输入法语音键", "IME voice key"), describeAction(v.ime.action)],
+          [tr("按 Record 时", "On Record"), v.ime.hold ? tr("保持按住，再按一次松开", "Hold down; press again to release") : tr("执行一次", "Press once")],
         ]
       : [
           [tr("方式", "Method"), { native: tr("直出", "Direct"), hybrid: tr("转写后整理", "Transcribe + polish"), offline: tr("本机离线", "On-device") }[v.method]],

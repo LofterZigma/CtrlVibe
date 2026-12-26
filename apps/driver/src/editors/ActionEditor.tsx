@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ACTION_TYPE_LABEL,
   api,
@@ -54,6 +54,7 @@ export function KeyCapture({
   disabled?: boolean;
 }) {
   const [listening, setListening] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   // 按下期间暂存的组合；全部松开后才提交
   const pending = useRef<{ mods: Mod[]; key: string } | null>(null);
   // 当前按住的非修饰键
@@ -67,8 +68,70 @@ export function KeyCapture({
     setListening(false);
   };
   const isModKey = (k: string) => k === "Control" || k === "Shift" || k === "Alt" || k === "Meta";
+  // 左/右修饰键统一的写法（有些 WebView 里 e.key 不是 Meta/Control…，但 e.code 一定是）
+  const modName = (e: KeyboardEvent) =>
+    ({ MetaLeft: "Meta", MetaRight: "Meta", ControlLeft: "Control", ControlRight: "Control", ShiftLeft: "Shift", ShiftRight: "Shift", AltLeft: "Alt", AltRight: "Alt" })[e.code] ?? (isModKey(e.key) ? e.key : null);
+  // macOS 的 WKWebView 里点击按钮不会让它获得键盘焦点，所以监听挂在 window 上（捕获阶段），不依赖焦点
+  useEffect(() => {
+    if (!listening) return;
+    const onDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      const mod = modName(e);
+      if (mod) {
+        lone.current = lone.current === null && !pending.current ? mod : "";
+        return;
+      }
+      lone.current = "";
+      const key = keyFromEvent(e);
+      if (!key) return;
+      held.current.add(e.code);
+      const m: Mod[] = [];
+      if (allowMods) {
+        if (onMac() ? e.metaKey : e.ctrlKey) m.push("mod");
+        if (onMac() && e.ctrlKey) m.push("ctrl");
+        if (!onMac() && e.metaKey) m.push("meta");
+        if (e.shiftKey) m.push("shift");
+        if (e.altKey) m.push("alt");
+      }
+      pending.current = { mods: m, key };
+    };
+    const onUp = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (lone.current && modName(e) === lone.current && !pending.current) {
+        const k = LONE_KEY[lone.current];
+        stop();
+        if (k) onChange([], k);
+        return;
+      }
+      held.current.delete(e.code);
+      const anyMod = e.ctrlKey || e.metaKey || e.altKey || e.shiftKey;
+      if (!anyMod) lone.current = null;
+      // macOS 按住 ⌘ 时字母键不会触发 keyup，所以松开修饰键也算结束
+      const done = held.current.size === 0 || !!modName(e);
+      if (pending.current && !anyMod && done) {
+        const p = pending.current;
+        stop();
+        onChange(p.mods, p.key);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (btn.current && !btn.current.contains(e.target as Node)) stop();
+    };
+    window.addEventListener("keydown", onDown, true);
+    window.addEventListener("keyup", onUp, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onDown, true);
+      window.removeEventListener("keyup", onUp, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [listening, allowMods, onChange]);
   return (
     <button
+      ref={btn}
       type="button"
       className={`capture ${listening ? "listening" : ""}`}
       disabled={disabled}
@@ -77,51 +140,6 @@ export function KeyCapture({
         held.current.clear();
         lone.current = null;
         setListening(true);
-      }}
-      onBlur={stop}
-      onKeyDown={(e) => {
-        if (!listening) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.repeat) return;
-        if (isModKey(e.key)) {
-          lone.current = lone.current === null && !pending.current ? e.key : "";
-          return;
-        }
-        lone.current = "";
-        const key = keyFromEvent(e);
-        if (!key) return;
-        held.current.add(e.code);
-        const m: Mod[] = [];
-        if (allowMods) {
-          if (onMac() ? e.metaKey : e.ctrlKey) m.push("mod");
-          if (onMac() && e.ctrlKey) m.push("ctrl");
-          if (!onMac() && e.metaKey) m.push("meta");
-          if (e.shiftKey) m.push("shift");
-          if (e.altKey) m.push("alt");
-        }
-        pending.current = { mods: m, key };
-      }}
-      onKeyUp={(e) => {
-        if (!listening) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (lone.current && e.key === lone.current && !pending.current) {
-          const k = LONE_KEY[e.key];
-          stop();
-          if (k) onChange([], k);
-          return;
-        }
-        held.current.delete(e.code);
-        const anyMod = e.ctrlKey || e.metaKey || e.altKey || e.shiftKey;
-        if (!anyMod) lone.current = null;
-        // macOS 按住 ⌘ 时字母键不会触发 keyup，所以松开修饰键也算结束
-        const done = held.current.size === 0 || isModKey(e.key);
-        if (pending.current && !anyMod && done) {
-          const p = pending.current;
-          stop();
-          onChange(p.mods, p.key);
-        }
       }}
     >
       {listening ? tr("按下按键或组合键，松开后记录（也可单按一个修饰键）…", "Press a key or combo, release to record (a lone modifier works too)…") : comboText(allowMods ? mods : [], keyValue)}

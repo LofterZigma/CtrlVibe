@@ -6,6 +6,8 @@
   <string>CtrlVibe 通过蓝牙连接 CtrlVibe 键盘。</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>CtrlVibe 需要通过键盘的麦克风录下你按 Record 键时说的话。</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>CtrlVibe 用系统自带的语音识别把你说的话转成文字（在本机完成）。</string>
   <key>LSUIElement</key>
   <false/>
 </dict>

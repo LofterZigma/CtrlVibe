@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, errText, type Imported, type Settings, type Slot, type WhisperDlProgress } from "../api";
+import { api, errText, onMac, type Imported, type Settings, type Slot, type WhisperDlProgress } from "../api";
 import { useApp } from "../state";
 import { tr } from "../i18n";
 import { KeyCapture } from "../editors/ActionEditor";
@@ -334,7 +334,21 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
             <button className={v.method === "offline" ? "on" : ""} onClick={() => setV({ method: "offline" })}>
               {tr("本机离线", "On-device")}
             </button>
+            {onMac() && (
+              <button className={v.method === "apple" ? "on" : ""} onClick={() => setV({ method: "apple" })}>
+                {tr("苹果语音识别", "Apple speech")}
+              </button>
+            )}
           </div>
+          {v.method === "apple" && (
+            <>
+              <p className="hint">{tr("用 macOS 自带的语音识别转写，强制在本机完成，录音不上传。首次使用会弹出「语音识别」权限窗口；该语言的离线模型需在「系统设置 → 键盘 → 听写」里下载。开着云整理时，转写结果会再交给云整理。", "Uses macOS's built-in speech recognition, forced on device; audio is not uploaded. The first use asks for Speech Recognition permission; download the language's offline model in System Settings → Keyboard → Dictation. With cloud polish on, the transcript is polished afterwards.")}</p>
+              <div className="row">
+                <span className="label">{tr("语言", "Language")}</span>
+                <input className="narrow" value={v.offline.language} placeholder="zh" onChange={(e) => setV({ offline: { ...v.offline, language: e.target.value } })} />
+              </div>
+            </>
+          )}
           {v.method === "native" && (
             <>
               <p className="hint">{tr("录音直接发给能收音频的模型，一步出成品文字。需要该服务的密钥。直出失败时，若也配置了转写服务，会写入原始转写。", "The recording goes straight to an audio-capable model that returns finished text. Needs that service's key. If it fails and a transcription service is set up, the raw transcript is typed.")}</p>

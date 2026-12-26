@@ -124,11 +124,13 @@ function VoiceSummary() {
           [tr("按 Record 时", "On Record"), v.ime.hold ? tr("保持按住，再按一次松开", "Hold down; press again to release") : tr("执行一次", "Press once")],
         ]
       : [
-          [tr("方式", "Method"), { native: tr("直出", "Direct"), hybrid: tr("转写后整理", "Transcribe + polish"), offline: tr("本机离线", "On-device") }[v.method]],
+          [tr("方式", "Method"), { native: tr("直出", "Direct"), hybrid: tr("转写后整理", "Transcribe + polish"), offline: tr("本机离线", "On-device"), apple: tr("苹果语音识别", "Apple speech") }[v.method]],
           ...(v.method === "native"
             ? ([[tr("音频模型", "Audio model"), `${v.native.model} · ${voice?.keys.native ? tr("已填密钥", "key saved") : tr("未填密钥", "no key")}`]] as [string, string][])
             : []),
-          ...(v.method !== "offline"
+          ...(v.method === "apple"
+            ? ([[tr("识别引擎", "Engine"), tr("macOS 自带语音识别（本机）", "macOS built-in speech (on device)")], [tr("语言", "Language"), v.offline.language || tr("系统首选语言", "System language")]] as [string, string][])
+            : v.method !== "offline"
             ? ([[tr("转写服务", "Transcription"), `${v.asr.model} · ${voice?.keys.asr ? tr("已填密钥", "key saved") : tr("未填密钥", "no key")}`]] as [string, string][])
             : ([[tr("转写引擎", "Engine"), tr("内置 whisper.cpp", "Built-in whisper.cpp")], [tr("模型文件", "Model file"), v.offline.modelPath || tr("自动（下载好的模型）", "Auto (downloaded model)")]] as [string, string][])),
           [tr("按住判定", "Hold threshold"), `${v.holdMs} ms`],

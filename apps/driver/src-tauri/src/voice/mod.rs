@@ -9,6 +9,7 @@
 //!
 //! 整理失败或没登录云整理时，写入原始转写文字，不会什么都不写。
 
+pub mod apple;
 pub mod llm;
 pub mod prompts;
 pub mod recorder;
@@ -263,6 +264,14 @@ async fn recognize(core: &Core, wav: Vec<u8>, samples: Vec<f32>) -> Result<Outco
             let raw = llm::offline_whisper(model, v.offline.language.clone(), samples).await?;
             Ok(polish_or_raw(core, raw).await)
         }
+        VoiceMethod::Apple => {
+            show(core, TaskStatus::Processing, tr("苹果语音识别中…", "Apple speech recognizing…"), 0);
+            let raw = apple::recognize(samples, v.offline.language.clone()).await?;
+            if raw.trim().is_empty() {
+                return Err(tanyhow!("没有识别到文字", "No speech recognized"));
+            }
+            Ok(polish_or_raw(core, raw).await)
+        }
     }
 }
 
@@ -443,6 +452,19 @@ pub fn source_status(core: &Core) -> SourceStatus {
                         problems.push(e.to_string());
                     }
                     tr("本机离线转写 · whisper.cpp", "On-device · whisper.cpp").into()
+                }
+                VoiceMethod::Apple => {
+                    if !cfg!(target_os = "macos") {
+                        problems.push(tr("苹果语音识别只能在 macOS 上使用", "Apple speech recognition is only available on macOS").into());
+                    } else {
+                        if apple::auth(false) == 1 {
+                            problems.push(tr("语音识别权限被拒绝，请在「系统设置 → 隐私与安全性 → 语音识别」里允许", "Speech Recognition is denied; allow it in System Settings → Privacy & Security").into());
+                        }
+                        if apple::on_device(&s.voice.offline.language) == Some(false) {
+                            problems.push(tr("本机没有该语言的离线识别模型，请在「系统设置 → 键盘 → 听写」里下载", "No on-device model for this language; download it in System Settings → Keyboard → Dictation").into());
+                        }
+                    }
+                    tr("苹果语音识别 · 本机", "Apple speech · on device").into()
                 }
             }
         }

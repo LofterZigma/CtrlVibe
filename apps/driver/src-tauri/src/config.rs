@@ -673,6 +673,8 @@ pub enum VoiceMethod {
     Hybrid,
     /// 本机模型离线转写，不上传
     Offline,
+    /// 苹果自带的语音识别（仅 macOS，强制本机识别）
+    Apple,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]

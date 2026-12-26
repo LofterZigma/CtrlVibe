@@ -104,7 +104,7 @@ export interface Config {
 }
 
 export type VoiceSource = "ime" | "internal";
-export type VoiceMethod = "native" | "hybrid" | "offline";
+export type VoiceMethod = "native" | "hybrid" | "offline" | "apple";
 export interface Settings {
   onboarded: boolean;
   autostart: boolean;

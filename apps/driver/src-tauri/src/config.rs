@@ -737,6 +737,13 @@ pub struct VoiceSettings {
     /// 按住超过这么久再松开算「按住说话」，否则算「按一下开始、再按一下结束」
     pub hold_ms: u32,
     pub max_secs: u32,
+    /// 语音写到光标处后是否自动按回车发送（仅对「写到光标处并回车发送」的模式有效）
+    #[serde(default = "default_true")]
+    pub auto_send: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// 云整理：把转写原文交给文字模型去掉语气词、处理改口、分条、补标点
@@ -810,6 +817,7 @@ impl Default for Settings {
                 offline: OfflineSettings { language: "zh".into(), ..Default::default() },
                 hold_ms: 400,
                 max_secs: 180,
+                auto_send: true,
             },
             polish: PolishSettings {
                 enabled: true,

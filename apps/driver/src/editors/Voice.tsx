@@ -135,6 +135,7 @@ function VoiceSummary() {
             : ([[tr("转写引擎", "Engine"), tr("内置 whisper.cpp", "Built-in whisper.cpp")], [tr("模型文件", "Model file"), v.offline.modelPath || tr("自动（下载好的模型）", "Auto (downloaded model)")]] as [string, string][])),
           [tr("按住判定", "Hold threshold"), `${v.holdMs} ms`],
           [tr("最长录音", "Max recording"), `${v.maxSecs} s`],
+          ...([[tr("自动发送", "Auto-send"), v.autoSend ? tr("开启（回车发送）", "On (press Enter)") : tr("关闭", "Off")]] as [string, string][]),
         ];
   return (
     <dl className="kv soft">

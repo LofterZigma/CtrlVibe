@@ -464,6 +464,13 @@ export function VoiceForm({ onDone }: { onDone: () => void }) {
             <input type="number" min={10} max={600} value={v.maxSecs} onChange={(e) => setV({ maxSecs: Number(e.target.value) })} />
             <span className="muted">{tr("秒", "s")}</span>
           </div>
+          <div className="row">
+            <span className="label">{tr("自动发送", "Auto-send")}</span>
+            <button className={v.autoSend ? "on" : ""} onClick={() => setV({ autoSend: !v.autoSend })}>
+              {v.autoSend ? tr("识别后自动按回车发送", "Press Enter after typing") : tr("只写到光标处，不按回车", "Only type at cursor, no Enter")}
+            </button>
+          </div>
+          <p className="hint">{tr("只对「语音键走向」设为「写到光标处并回车发送」的模式有效；关闭后只输入文字，由你自己发送。", "Only applies to modes whose voice output is \"Type at cursor and press Enter\"; when off, text is typed without pressing Enter.")}</p>
         </fieldset>
       )}
       <div className="row gap-top">

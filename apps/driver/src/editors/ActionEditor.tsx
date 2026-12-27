@@ -59,11 +59,14 @@ export function KeyCapture({
   const pending = useRef<{ mods: Mod[]; key: string } | null>(null);
   // 当前按住的非修饰键
   const held = useRef(new Set<string>());
+  // 当前按住的修饰键（按 e.code 记，不依赖事件上的修饰键标志）
+  const modsDown = useRef(new Set<string>());
   // 单独按一个修饰键：按下期间没按过别的键，松开时记录；空串表示已作废
   const lone = useRef<string | null>(null);
   const stop = () => {
     pending.current = null;
     held.current.clear();
+    modsDown.current.clear();
     lone.current = null;
     setListening(false);
   };
@@ -78,6 +81,7 @@ export function KeyCapture({
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
+      modsDown.current.add(e.code);
       const mod = modName(e);
       if (mod) {
         lone.current = lone.current === null && !pending.current ? mod : "";
@@ -89,25 +93,29 @@ export function KeyCapture({
       held.current.add(e.code);
       const m: Mod[] = [];
       if (allowMods) {
-        if (onMac() ? e.metaKey : e.ctrlKey) m.push("mod");
-        if (onMac() && e.ctrlKey) m.push("ctrl");
-        if (!onMac() && e.metaKey) m.push("meta");
-        if (e.shiftKey) m.push("shift");
-        if (e.altKey) m.push("alt");
+        const md = modsDown.current;
+        const has = (k: string) => md.has(k + "Left") || md.has(k + "Right");
+        if (has(onMac() ? "Meta" : "Control")) m.push("mod");
+        if (onMac() && has("Control")) m.push("ctrl");
+        if (!onMac() && has("Meta")) m.push("meta");
+        if (has("Shift")) m.push("shift");
+        if (has("Alt")) m.push("alt");
       }
       pending.current = { mods: m, key };
     };
     const onUp = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      if (lone.current && modName(e) === lone.current && !pending.current) {
+      if (lone.current && modName(e) === lone.current && !pending.current && held.current.size === 0) {
         const k = LONE_KEY[lone.current];
         stop();
         if (k) onChange([], k);
         return;
       }
       held.current.delete(e.code);
-      const anyMod = e.ctrlKey || e.metaKey || e.altKey || e.shiftKey;
+      modsDown.current.delete(e.code);
+      // 不依赖 e.ctrlKey/metaKey 等标志（macOS 的 WKWebView 里按 ⌘ 时这些标志偶尔仍是 false）
+      const anyMod = modsDown.current.size > 0;
       if (!anyMod) lone.current = null;
       // macOS 按住 ⌘ 时字母键不会触发 keyup，所以松开修饰键也算结束
       const done = held.current.size === 0 || !!modName(e);
@@ -138,6 +146,7 @@ export function KeyCapture({
       onClick={() => {
         pending.current = null;
         held.current.clear();
+        modsDown.current.clear();
         lone.current = null;
         setListening(true);
       }}

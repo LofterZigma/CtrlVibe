@@ -117,7 +117,6 @@ export interface Settings {
     offline: { exePath: string; modelPath: string; language: string };
     holdMs: number;
     maxSecs: number;
-    autoSend: boolean;
   };
   polish: { enabled: boolean; vendor: string; baseUrl: string; model: string; verifiedAt: string | null };
   ui: { language: "zh" | "en"; theme: "light" | "dark" | "system" };

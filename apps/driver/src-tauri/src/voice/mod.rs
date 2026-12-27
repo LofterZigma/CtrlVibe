@@ -299,10 +299,9 @@ async fn write(core: Arc<Core>, out: Outcome) {
     if out.text.trim().is_empty() {
         return fail(&core, tr("没有识别到说话内容", "No speech recognized"));
     }
-    let (route, send_enter) = {
+    let route = {
         let st = core.st.lock().unwrap();
-        let route = st.active_mode().map(|m| m.voice_route).unwrap_or_default();
-        (route, st.settings.voice.auto_send)
+        st.active_mode().map(|m| m.voice_route).unwrap_or_default()
     };
     let n = out.text.chars().count();
     let result = match route {
@@ -315,9 +314,8 @@ async fn write(core: Arc<Core>, out: Outcome) {
                 core.input.send(crate::actions::Job::ToClipboard { text: out.text.clone() });
                 Err(tanyhow!("没有辅助功能权限，文字已放进剪贴板", "No Accessibility access; text copied to clipboard"))
             } else {
-                let enter = route == VoiceRoute::PasteEnter && send_enter;
-                core.input.paste(out.text.clone(), enter).await.map(|_| {
-                    if enter {
+                core.input.paste(out.text.clone(), route == VoiceRoute::PasteEnter).await.map(|_| {
+                    if route == VoiceRoute::PasteEnter {
                         tr("已写入并发送", "Typed and sent")
                     } else {
                         tr("已写入", "Typed")
